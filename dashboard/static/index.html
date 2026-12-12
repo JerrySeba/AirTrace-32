@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AirTrace 32 · Bengaluru air quality heatmap</title>
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>AirTrace 32</h1>
+    <span class="sub">Street-level air quality, Bengaluru</span>
+  </div>
+  <div class="status" id="status">Loading…</div>
+</header>
+
+<main>
+  <aside>
+    <section class="controls">
+      <label>Pollutant
+        <select id="metric">
+          <option value="pm2_5">PM2.5 (µg/m³)</option>
+          <option value="pm10">PM10 (µg/m³)</option>
+          <option value="pm1_0">PM1.0 (µg/m³)</option>
+          <option value="mq135">MQ-135 gas (ppm)</option>
+          <option value="temp">Temperature (°C)</option>
+          <option value="humidity">Humidity (%)</option>
+        </select>
+      </label>
+      <label>Time window
+        <select id="window">
+          <option value="1">Last hour</option>
+          <option value="6">Last 6 hours</option>
+          <option value="24" selected>Last 24 hours</option>
+          <option value="168">Last 7 days</option>
+          <option value="0">All data</option>
+        </select>
+      </label>
+      <label>Device
+        <select id="device"><option value="">All devices</option></select>
+      </label>
+      <label class="check"><input type="checkbox" id="points"> Show individual readings</label>
+      <label class="check"><input type="checkbox" id="live" checked> Auto-refresh every 15 s</label>
+      <a id="csv" class="button" href="/api/export.csv" download>Download CSV</a>
+      <p class="hint">The CSV uses the device and time window chosen above.</p>
+    </section>
+
+    <section>
+      <h2>Latest from each node</h2>
+      <div id="cards" class="cards"><p class="empty">No readings yet.</p></div>
+    </section>
+  </aside>
+
+  <div id="map-wrap">
+    <div id="map"></div>
+    <div id="legend" class="legend"></div>
+  </div>
+</main>
+
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
