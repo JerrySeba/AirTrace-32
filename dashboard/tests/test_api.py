@@ -15,13 +15,39 @@ SAMPLE = {
 }
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
+class FakeWorksheet:
+    """Stands in for a gspread Worksheet: a list of rows, header first."""
+
+    def __init__(self):
+        self.values = []
+        self.reads = 0
+
+    def get_all_values(self, value_render_option=None):
+        self.reads += 1
+        return [list(r) for r in self.values]
+
+    def update(self, values, range_name, value_input_option=None):
+        assert range_name == "A1"
+        if self.values:
+            self.values[0] = list(values[0])
+        else:
+            self.values.append(list(values[0]))
+
+    def append_rows(self, values, value_input_option=None, table_range=None):
+        assert value_input_option == "RAW"
+        self.values.extend(list(r) for r in values)
+
+
+@pytest.fixture(params=["sqlite", "sheets"])
+def client(request, tmp_path, monkeypatch):
     monkeypatch.setenv("AIRTRACE_DB", str(tmp_path / "test.db"))
-    monkeypatch.delenv("AIRTRACE_API_KEY", raising=False)
-    monkeypatch.delenv("THINGSPEAK_WRITE_KEY", raising=False)
+    for var in ("AIRTRACE_API_KEY", "THINGSPEAK_WRITE_KEY", "GOOGLE_SHEET_ID"):
+        monkeypatch.delenv(var, raising=False)
     import server.app as app_module
     importlib.reload(app_module)
+    if request.param == "sheets":
+        from server.storage import SheetsStore
+        app_module._store = SheetsStore(FakeWorksheet())
     return TestClient(app_module.app)
 
 
@@ -116,3 +142,28 @@ def test_dashboard_page_served(client):
     assert res.status_code == 200
     assert "app.js" in res.text
     assert client.get("/static/vendor/leaflet/leaflet.js").status_code == 200
+
+
+def test_sheets_layout_and_hand_edits(tmp_path, monkeypatch):
+    """Header goes in row 1, values stay typed, and junk rows are ignored."""
+    import server.app as app_module
+    from server.storage import DATA_COLUMNS, SheetsStore
+    importlib.reload(app_module)
+    ws = FakeWorksheet()
+    app_module._store = SheetsStore(ws)
+    c = TestClient(app_module.app)
+    c.post("/api/readings", json=SAMPLE)
+    assert ws.values[0] == DATA_COLUMNS
+    row = dict(zip(DATA_COLUMNS, ws.values[1]))
+    assert row["timestamp_utc"] == "2026-12-12T07:15:00Z" and row["pm2_5_ugm3"] == 115
+    ws.values.append(["", "", "", "", ""])                # blank row someone typed into
+    ws.values.append(list(ws.values[1]))                  # duplicate from a race
+    app_module._store._cache = None
+    assert c.get("/api/health").json() == {
+        "ok": True, "storage": "google_sheets", "readings": 1, "thingspeak_forwarding": False}
+    # Reads are cached, so a refreshing dashboard doesn't burn the Google quota.
+    before = ws.reads
+    for _ in range(5):
+        c.get("/api/heatmap")
+        c.get("/api/devices")
+    assert ws.reads == before

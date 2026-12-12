@@ -13,25 +13,25 @@ import csv
 import io
 import logging
 import os
-import sqlite3
 import threading
 import urllib.parse
 import urllib.request
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Literal, Optional, Union
 
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Query
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+
+from server.storage import COLUMNS, Store, StorageSetupError, iso, store_from_env
 
 log = logging.getLogger("airtrace")
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
-DB_PATH = Path(os.environ.get("AIRTRACE_DB", BASE_DIR / "airtrace.db"))
+DEFAULT_DB = BASE_DIR / "airtrace.db"  # used unless GOOGLE_SHEET_ID is set (see storage.py)
 # Optional shared secret. When set, POSTs must send header "X-API-Key: <value>".
 API_KEY = os.environ.get("AIRTRACE_API_KEY") or None
 # Optional ThingSpeak fallback (dossier Option A). When set, every accepted
@@ -49,11 +49,7 @@ METRICS = {
 }
 MetricName = Literal["pm1_0", "pm2_5", "pm10", "mq135", "temp", "humidity"]
 
-CSV_COLUMNS = [
-    "id", "device_id", "timestamp_utc", "received_utc", "lat", "lng", "gps_fix",
-    "pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3", "mq135_ppm", "temp_c",
-    "humidity_pct", "mq135_warmed_up", "sample_window",
-]
+CSV_COLUMNS = COLUMNS
 
 
 # --------------------------------------------------------------------------
@@ -96,56 +92,22 @@ class Reading(BaseModel):
         return v.astimezone(timezone.utc)
 
 
-def iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 # --------------------------------------------------------------------------
-# Database
+# Storage
 # --------------------------------------------------------------------------
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS readings (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    device_id       TEXT    NOT NULL,
-    timestamp_utc   TEXT    NOT NULL,
-    received_utc    TEXT    NOT NULL,
-    lat             REAL    NOT NULL,
-    lng             REAL    NOT NULL,
-    gps_fix         INTEGER NOT NULL,
-    pm1_0_ugm3      REAL,
-    pm2_5_ugm3      REAL,
-    pm10_ugm3       REAL,
-    mq135_ppm       REAL,
-    temp_c          REAL,
-    humidity_pct    REAL,
-    mq135_warmed_up INTEGER NOT NULL,
-    sample_window   INTEGER NOT NULL,
-    UNIQUE (device_id, timestamp_utc)
-);
-CREATE INDEX IF NOT EXISTS idx_readings_ts ON readings (timestamp_utc);
-CREATE INDEX IF NOT EXISTS idx_readings_dev_ts ON readings (device_id, timestamp_utc);
-"""
-
-_init_lock = threading.Lock()
-_initialised: set[str] = set()
+_store: Optional[Store] = None
+_store_lock = threading.Lock()
 
 
-@contextmanager
-def db() -> Iterator[sqlite3.Connection]:
-    path = str(DB_PATH)
-    conn = sqlite3.connect(path, timeout=10)
-    conn.row_factory = sqlite3.Row
-    try:
-        with _init_lock:
-            if path not in _initialised:
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.executescript(SCHEMA)
-                _initialised.add(path)
-        yield conn
-        conn.commit()
-    finally:
-        conn.close()
+def get_store() -> Store:
+    """Created on first use, so a bad Google setting shows up as a clear
+    error on the request instead of crashing the whole app at import."""
+    global _store
+    with _store_lock:
+        if _store is None:
+            _store = store_from_env(DEFAULT_DB)
+        return _store
 
 
 def insert_readings(readings: list[Reading]) -> int:
@@ -156,49 +118,21 @@ def insert_readings(readings: list[Reading]) -> int:
     """
     now = iso(datetime.now(timezone.utc))
     rows = [
-        (
-            r.device_id, iso(r.timestamp_utc), now,
-            r.location.lat, r.location.lng, int(r.location.gps_fix),
-            r.sensors.pm1_0_ugm3, r.sensors.pm2_5_ugm3, r.sensors.pm10_ugm3,
-            r.sensors.mq135_ppm, r.sensors.temp_c, r.sensors.humidity_pct,
-            int(r.status.mq135_warmed_up), r.status.sample_window,
-        )
+        {
+            "device_id": r.device_id, "timestamp_utc": iso(r.timestamp_utc), "received_utc": now,
+            "lat": r.location.lat, "lng": r.location.lng, "gps_fix": int(r.location.gps_fix),
+            "pm1_0_ugm3": r.sensors.pm1_0_ugm3, "pm2_5_ugm3": r.sensors.pm2_5_ugm3,
+            "pm10_ugm3": r.sensors.pm10_ugm3, "mq135_ppm": r.sensors.mq135_ppm,
+            "temp_c": r.sensors.temp_c, "humidity_pct": r.sensors.humidity_pct,
+            "mq135_warmed_up": int(r.status.mq135_warmed_up),
+            "sample_window": r.status.sample_window,
+        }
         for r in readings
     ]
-    with db() as conn:
-        before = conn.total_changes
-        conn.executemany(
-            """INSERT OR IGNORE INTO readings (
-                device_id, timestamp_utc, received_utc, lat, lng, gps_fix,
-                pm1_0_ugm3, pm2_5_ugm3, pm10_ugm3, mq135_ppm, temp_c,
-                humidity_pct, mq135_warmed_up, sample_window
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            rows,
-        )
-        return conn.total_changes - before
+    return get_store().insert(rows)
 
 
-def build_filter(
-    device_id: Optional[str], since: Optional[datetime], until: Optional[datetime],
-    gps_only: bool = False,
-) -> tuple[str, list]:
-    clauses, params = [], []
-    if device_id:
-        clauses.append("device_id = ?")
-        params.append(device_id)
-    if since:
-        clauses.append("timestamp_utc >= ?")
-        params.append(iso(since if since.tzinfo else since.replace(tzinfo=timezone.utc)))
-    if until:
-        clauses.append("timestamp_utc <= ?")
-        params.append(iso(until if until.tzinfo else until.replace(tzinfo=timezone.utc)))
-    if gps_only:
-        clauses.append("gps_fix = 1")
-    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-    return where, params
-
-
-def row_to_payload(row: sqlite3.Row) -> dict:
+def row_to_payload(row: dict) -> dict:
     """Turn a DB row back into the dossier's nested JSON shape."""
     return {
         "id": row["id"],
@@ -256,6 +190,12 @@ app = FastAPI(
 )
 
 
+@app.exception_handler(StorageSetupError)
+def storage_setup_error(_request, exc: StorageSetupError) -> JSONResponse:
+    log.error("Storage setup: %s", exc)
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
 @app.post("/api/readings", status_code=201)
 def ingest(
     payload: Union[Reading, list[Reading]],
@@ -282,12 +222,7 @@ def list_readings(
     limit: int = Query(default=500, ge=1, le=50000),
 ) -> list[dict]:
     """Newest first."""
-    where, params = build_filter(device_id, since, until)
-    with db() as conn:
-        rows = conn.execute(
-            f"SELECT * FROM readings {where} ORDER BY timestamp_utc DESC LIMIT ?",
-            [*params, limit],
-        ).fetchall()
+    rows = get_store().rows(device_id, since, until, newest_first=True, limit=limit)
     return [row_to_payload(r) for r in rows]
 
 
@@ -299,33 +234,19 @@ def heatmap(
     until: Optional[datetime] = None,
     limit: int = Query(default=20000, ge=1, le=200000),
 ) -> dict:
-    """Compact [lat, lng, value] triples for leaflet.heat. Only readings with a GPS fix."""
+    """Compact [lat, lng, value] triples for the map. Only readings with a GPS fix."""
     col = METRICS[metric]
-    where, params = build_filter(device_id, since, until, gps_only=True)
-    where += (" AND " if where else "WHERE ") + f"{col} IS NOT NULL"
-    with db() as conn:
-        rows = conn.execute(
-            f"SELECT lat, lng, {col} AS v FROM readings {where} "
-            f"ORDER BY timestamp_utc DESC LIMIT ?",
-            [*params, limit],
-        ).fetchall()
+    rows = get_store().rows(device_id, since, until, gps_only=True, not_null=col,
+                            newest_first=True, limit=limit)
     return {"metric": metric, "count": len(rows),
-            "points": [[r["lat"], r["lng"], r["v"]] for r in rows]}
+            "points": [[r["lat"], r["lng"], r[col]] for r in rows]}
 
 
 @app.get("/api/devices")
 def devices() -> list[dict]:
     """Each device with its reading count and latest reading."""
-    with db() as conn:
-        rows = conn.execute(
-            """SELECT r.*, c.n AS reading_count FROM readings r
-               JOIN (SELECT device_id, MAX(timestamp_utc) AS ts, COUNT(*) AS n
-                     FROM readings GROUP BY device_id) c
-                 ON r.device_id = c.device_id AND r.timestamp_utc = c.ts
-               ORDER BY r.device_id"""
-        ).fetchall()
-    return [{"device_id": r["device_id"], "reading_count": r["reading_count"],
-             "latest": row_to_payload(r)} for r in rows]
+    return [{"device_id": r["device_id"], "reading_count": n, "latest": row_to_payload(r)}
+            for r, n in get_store().devices()]
 
 
 @app.get("/api/export.csv")
@@ -335,22 +256,18 @@ def export_csv(
     until: Optional[datetime] = None,
 ) -> StreamingResponse:
     """All matching readings, oldest first, as flat CSV for the report."""
-    where, params = build_filter(device_id, since, until)
+    rows = get_store().rows(device_id, since, until)
 
     def generate() -> Iterator[str]:
         buf = io.StringIO()
         writer = csv.writer(buf)
         writer.writerow(CSV_COLUMNS)
-        with db() as conn:
-            cur = conn.execute(
-                f"SELECT {', '.join(CSV_COLUMNS)} FROM readings {where} "
-                f"ORDER BY timestamp_utc ASC, id ASC", params)
-            for row in cur:
-                writer.writerow(list(row))
-                if buf.tell() > 64_000:
-                    yield buf.getvalue()
-                    buf.seek(0)
-                    buf.truncate()
+        for row in rows:
+            writer.writerow([row[c] for c in CSV_COLUMNS])
+            if buf.tell() > 64_000:
+                yield buf.getvalue()
+                buf.seek(0)
+                buf.truncate()
         yield buf.getvalue()
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
@@ -361,9 +278,9 @@ def export_csv(
 
 @app.get("/api/health")
 def health() -> dict:
-    with db() as conn:
-        n = conn.execute("SELECT COUNT(*) FROM readings").fetchone()[0]
-    return {"ok": True, "readings": n, "thingspeak_forwarding": bool(THINGSPEAK_WRITE_KEY)}
+    store = get_store()
+    return {"ok": True, "storage": store.kind, "readings": store.count(),
+            "thingspeak_forwarding": bool(THINGSPEAK_WRITE_KEY)}
 
 
 @app.get("/", include_in_schema=False)

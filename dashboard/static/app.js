@@ -270,7 +270,13 @@
       const [heatRes, devRes] = await Promise.all([
         fetch(`/api/heatmap?${hp}`), fetch("/api/devices"),
       ]);
-      if (!heatRes.ok || !devRes.ok) throw new Error(`HTTP ${heatRes.status}/${devRes.status}`);
+      for (const res of [heatRes, devRes]) {
+        if (!res.ok) {
+          // The server explains setup problems (e.g. Google Sheet not shared) in "detail".
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.detail || `HTTP ${res.status}`);
+        }
+      }
       const heatJson = await heatRes.json();
       const devices = await devRes.json();
       renderCards(devices);
@@ -278,7 +284,7 @@
       renderLegend();
       els.status.textContent = `${heatJson.count} mapped readings · updated ${new Date().toLocaleTimeString()}`;
     } catch (err) {
-      els.status.textContent = `Could not reach the server (${err.message})`;
+      els.status.textContent = `Problem: ${err.message}`;
     } finally {
       refreshing = false;
     }

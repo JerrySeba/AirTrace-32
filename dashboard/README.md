@@ -1,13 +1,16 @@
 # AirTrace 32 dashboard (Phase 2)
 
 Ingestion API and street-level heatmap for the AirTrace 32 air quality nodes.
-It implements dossier section 5, Option B: a Python FastAPI + SQLite backend
-that accepts the telemetry JSON payload, and a Leaflet.js web page showing a
+It implements dossier section 5, Option B: a Python FastAPI backend
+that accepts the telemetry JSON payload and stores it in SQLite on a laptop
+or in a Google Sheet when hosted on Vercel, and a Leaflet.js web page showing a
 colour-coded pollution map, live cards for each node, and CSV export for the
 report. A ThingSpeak fallback (Option A) is built in and switched on with one
 environment variable.
 
-## Quick start (no hardware needed)
+**To put it online, follow [DEPLOY_VERCEL.md](DEPLOY_VERCEL.md).**
+
+## Quick start on your laptop (no hardware needed)
 
 ```bash
 cd dashboard
@@ -107,7 +110,10 @@ Set these as environment variables before starting uvicorn.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `AIRTRACE_DB` | `dashboard/airtrace.db` | SQLite file path |
+| `AIRTRACE_DB` | `dashboard/airtrace.db` | SQLite file path (when no Google Sheet is set) |
+| `GOOGLE_SHEET_ID` | not set | If set, readings go to this Google Sheet instead of SQLite |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | not set | The service account key file's full JSON text (needed with `GOOGLE_SHEET_ID`) |
+| `GOOGLE_SHEET_TAB` | `readings` | Worksheet tab to use; created if missing |
 | `AIRTRACE_API_KEY` | not set | If set, POSTs must send header `X-API-Key: <value>` (`fake_data.py --api-key`) |
 | `THINGSPEAK_WRITE_KEY` | not set | If set, each POST also forwards its newest reading to ThingSpeak |
 
@@ -116,9 +122,22 @@ ThingSpeak field map: 1 PM1.0, 2 PM2.5, 3 PM10, 4 MQ-135, 5 temperature,
 15 s, so only the newest reading of each POST is forwarded. ThingSpeak errors
 are logged and never block the main database.
 
+## Storage
+
+`server/storage.py` has two stores with the same interface. SQLite is used by
+default. When `GOOGLE_SHEET_ID` is set, each reading becomes one row in the
+Sheet (header in row 1, same columns as the CSV export minus `id`). The
+duplicate check and all filtering work the same in both. The Sheet is read at
+most once every 10 s per server instance to stay inside Google's quota of 60
+reads a minute. If the Google settings are wrong, the API answers `503` with
+a message that says what to fix, and the dashboard shows it at the top right.
+
 ## Tests
 
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest
 ```
+
+Every API test runs twice, once against SQLite and once against a fake
+Google worksheet.

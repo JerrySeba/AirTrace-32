@@ -124,6 +124,27 @@ def make_reading(s: Site, ts: datetime, rng: random.Random, warmed_up: bool) -> 
     }
 
 
+def init_sites(rng: random.Random, names: str = "all") -> list[Site]:
+    """Pick sites (comma list of short names, or "all") and place each walker near its centre."""
+    sites = SITES if names == "all" else [
+        s for s in SITES if s.device_id.removeprefix("sim_") in names.split(",")]
+    for s in sites:
+        s.pos = (rng.uniform(-200, 200), rng.uniform(-200, 200))
+        s.heading = rng.randrange(4)
+        s.pm25_smooth = 0.0
+    return sites
+
+
+def backfill(sites: list[Site], rng: random.Random, start: datetime, end: datetime, step: float):
+    """Yield readings for every site from start to end, step seconds apart."""
+    ts = start
+    while ts <= end:
+        for s in sites:
+            step_walker(s, rng, step)
+            yield make_reading(s, ts, rng, warmed_up=True)
+        ts += timedelta(seconds=step)
+
+
 def post(url: str, payload, api_key: str | None) -> dict:
     req = urllib.request.Request(
         url.rstrip("/") + "/api/readings",
@@ -149,29 +170,22 @@ def main() -> int:
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
-    sites = SITES if args.sites == "all" else [
-        s for s in SITES if s.device_id.removeprefix("sim_") in args.sites.split(",")]
+    sites = init_sites(rng, args.sites)
     if not sites:
         ap.error("no matching sites")
-    for s in sites:
-        s.pos = (rng.uniform(-200, 200), rng.uniform(-200, 200))
-        s.heading = rng.randrange(4)
 
     try:
         if args.hours > 0:
             now = datetime.now(timezone.utc)
-            start = now - timedelta(hours=args.hours)
-            n_steps = int(args.hours * 3600 / args.step)
             batch: list[dict] = []
             total = 0
-            for i in range(n_steps):
-                ts = start + timedelta(seconds=i * args.step)
-                for s in sites:
-                    step_walker(s, rng, args.step)
-                    batch.append(make_reading(s, ts, rng, warmed_up=True))
-                if len(batch) >= 2000 or i == n_steps - 1:
+            for r in backfill(sites, rng, now - timedelta(hours=args.hours), now, args.step):
+                batch.append(r)
+                if len(batch) >= 2000:
                     total += post(args.url, batch, args.api_key)["inserted"]
                     batch = []
+            if batch:
+                total += post(args.url, batch, args.api_key)["inserted"]
             print(f"Backfilled {total} readings over {args.hours:g} h for {len(sites)} sites")
 
         if args.live:

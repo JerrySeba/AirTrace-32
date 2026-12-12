@@ -1,2 +1,4 @@
+# Keep in step with pyproject.toml (Vercel reads that one).
 fastapi>=0.110
 uvicorn[standard]>=0.29
+gspread>=6.1
