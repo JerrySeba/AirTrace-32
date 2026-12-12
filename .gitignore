@@ -1,3 +1,10 @@
+# Firmware (PlatformIO)
+.pio/
+.vscode/
+include/secrets.h
+*.o
+
+# Dashboard (Python)
 __pycache__/
 *.pyc
 .venv/
@@ -5,3 +12,4 @@ __pycache__/
 *.db
 *.db-wal
 *.db-shm
+.vercel/
