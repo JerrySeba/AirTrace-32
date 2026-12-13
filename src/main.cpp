@@ -17,7 +17,9 @@
 #include "moving_average.h"
 #include "net/uplink.h"
 #include "scheduler.h"
+#if AQ_HAS_DHT22
 #include "sensors/dht_sensor.h"
+#endif
 #include "sensors/gps_sensor.h"
 #include "sensors/mq135_sensor.h"
 #include "sensors/pms5003_sensor.h"
@@ -28,7 +30,16 @@ namespace {
 Pms5003Sensor pms;
 GpsSensor gps;
 Mq135Sensor mq135;
+#if AQ_HAS_DHT22
 DhtSensor dht(PIN_DHT);
+float ambientTempC() { return dht.temperatureC(); }
+float ambientHumidityPct() { return dht.humidityPct(); }
+#else
+// No DHT22 fitted: temp/humidity are reported as null and the MQ-135 model
+// falls back to its 20 C / 33 % RH reference (see mq135CorrectionFactor).
+float ambientTempC() { return NAN; }
+float ambientHumidityPct() { return NAN; }
+#endif
 OledDisplay display;
 Uplink uplink;
 aq::Scheduler scheduler;
@@ -63,9 +74,11 @@ bool currentTimestamp(char* out, size_t n) {
 
 // ----- periodic jobs -----------------------------------------------------------
 
-void sampleMq135(uint32_t now) { mq135.sample(now, dht.temperatureC(), dht.humidityPct()); }
+void sampleMq135(uint32_t now) { mq135.sample(now, ambientTempC(), ambientHumidityPct()); }
 
+#if AQ_HAS_DHT22
 void readDht(uint32_t now) { dht.read(now); }
+#endif
 
 bool pmsFresh(uint32_t now) { return pms.hasData() && now - pms.lastFrameMs() < kPmsStaleMs; }
 
@@ -76,8 +89,8 @@ void refreshDisplay(uint32_t now) {
   s.pm10 = fresh ? pm10Avg.average() : NAN;
   s.gasPpm = mq135.ppm();
   s.gasWarmupRemainingMs = mq135.warmupRemainingMs(now);
-  s.tempC = dht.temperatureC();
-  s.humidityPct = dht.humidityPct();
+  s.tempC = ambientTempC();
+  s.humidityPct = ambientHumidityPct();
   s.gpsFix = gps.hasFix(GPS_FIX_MAX_AGE_MS);
   s.satellites = gps.satellites();
   s.gpsReceiving = gps.receivingData();
@@ -102,8 +115,8 @@ void publish(uint32_t now) {
   t.pm2_5 = fresh ? pm25Avg.average() : NAN;
   t.pm10 = fresh ? pm10Avg.average() : NAN;
   t.mq135Ppm = mq135.ppm();
-  t.tempC = dht.temperatureC();
-  t.humidityPct = dht.humidityPct();
+  t.tempC = ambientTempC();
+  t.humidityPct = ambientHumidityPct();
   t.mq135WarmedUp = mq135.warmedUp(now);
   t.sampleWindow = FILTER_WINDOW;
   t.uptimeMs = now;
@@ -129,7 +142,11 @@ void printStatus(uint32_t now) {
                 static_cast<unsigned long>(p.lengthErrors()), pmsFresh(now) ? "fresh" : "STALE");
   Serial.printf("  MQ-135 adc %.3f V, R0 %.2f kOhm, warm-up left %lus\n", mq135.lastAdcVolts(),
                 mq135.r0KOhm(), static_cast<unsigned long>(mq135.warmupRemainingMs(now) / 1000));
+#if AQ_HAS_DHT22
   Serial.printf("  DHT22 %s\n", dht.ok() ? "ok" : "NO DATA");
+#else
+  Serial.println(F("  DHT22 disabled (AQ_HAS_DHT22=0): temp/humidity null, MQ-135 uses 20 C / 33 % RH"));
+#endif
   Serial.printf("  GPS %s, fix %s, sats %lu\n", gps.receivingData() ? "receiving" : "SILENT",
                 gps.hasFix(GPS_FIX_MAX_AGE_MS) ? "yes" : "no",
                 static_cast<unsigned long>(gps.satellites()));
@@ -183,12 +200,16 @@ void setup() {
 
   pms.begin(Serial2, PIN_PMS_RX, PIN_PMS_TX, PMS_BAUD, UART_RX_BUFFER_BYTES);
   gps.begin(Serial1, PIN_GPS_RX, PIN_GPS_TX, GPS_BAUD, UART_RX_BUFFER_BYTES);
+#if AQ_HAS_DHT22
   dht.begin();
+#endif
   uint32_t now = millis();
   mq135.begin(PIN_MQ135_ADC, now);
   uplink.begin();
 
+#if AQ_HAS_DHT22
   scheduler.add(readDht, DHT_INTERVAL_MS, now);
+#endif
   scheduler.add(sampleMq135, MQ135_SAMPLE_INTERVAL_MS, now);
   scheduler.add(syncClockFromGps, 5000UL, now);
   scheduler.add(refreshDisplay, DISPLAY_INTERVAL_MS, now);

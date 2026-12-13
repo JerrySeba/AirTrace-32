@@ -1,6 +1,6 @@
 # AirTrace 32
 
-Firmware for a portable ESP32 air quality node that measures PM1.0, PM2.5 and PM10 (PMS5003), a gas index (MQ-135), temperature and humidity (DHT22), and geo-tags every reading with GPS (NEO-6M). Readings show on a 0.96" OLED and are sent as JSON to a dashboard for street-level pollution heatmaps of Bengaluru hotspots.
+Firmware for a portable ESP32 air quality node that measures PM1.0, PM2.5 and PM10 (PMS5003), a gas index (MQ-135), optionally temperature and humidity (DHT22, off by default), and geo-tags every reading with GPS (NEO-6M). Readings show on a 0.96" OLED and are sent as JSON to a dashboard for street-level pollution heatmaps of Bengaluru hotspots.
 
 This is **Phase 1 (firmware scaffolding)** of the project roadmap. The dashboard (Phase 2) consumes the JSON described below.
 
@@ -21,7 +21,7 @@ This follows the corrected wiring plan v2, which replaces the pin table in secti
 | PMS5003 | TX → RX2 / RX ← TX2 | GPIO16 / GPIO17 | 5 V |
 | NEO-6M GPS | TX → RX1 / RX ← TX1 | GPIO26 / GPIO25 | 5 V (breakout has its own regulator) |
 | MQ-135 | AO → 10 kΩ → GPIO34, GPIO34 → 10 kΩ → GND | GPIO34 (ADC1) | 5 V |
-| DHT22 | DATA | GPIO27 | 3.3 V |
+| DHT22 *(optional, not fitted by default)* | DATA | GPIO27 | 3.3 V |
 | SSD1306 OLED | SDA / SCL | GPIO21 / GPIO22 | 3.3 V |
 
 All pins and the divider values are set in [`include/config.h`](include/config.h). Before the first real readings:
@@ -69,7 +69,8 @@ loop() ── drain PMS5003 UART ─► frame parser ─► 10-sample moving ave
 - **No `delay()` anywhere.** A cooperative scheduler runs periodic jobs from `millis()`, so the sensor UARTs are drained on every pass.
 - **Offline buffering:** every packet goes into a RAM ring buffer (90 packets, about 15 minutes) and is sent oldest-first. If Wi-Fi drops on a field walk, packets wait there. When the buffer is full the oldest are overwritten.
 - **Clock:** set from GPS time, or from NTP when Wi-Fi is up.
-- **MQ-135:** readings start after a 120 s warm-up. Rs is corrected for temperature and humidity using the DHT22, averaged, then converted to a CO2-equivalent ppm. This is an indicative gas index; the MQ-135 can't tell CO, NOx, NH3 and benzene apart.
+- **MQ-135:** readings start after a 120 s warm-up. Rs is corrected for temperature and humidity using the DHT22 when one is fitted, averaged, then converted to a CO2-equivalent ppm. Without a DHT22 the correction uses fixed defaults of 20 C / 33 % RH (factor about 1.0), so the ppm figure follows the weather: between a mild morning (25 C / 50 % RH) and a hot, humid afternoon (32 C / 75 % RH) it can shift by about 20 %. Running `cal` in the same kind of weather you measure in absorbs most of the offset. This is an indicative gas index; the MQ-135 can't tell CO, NOx, NH3 and benzene apart.
+- **Running without the DHT22 (default):** `AQ_HAS_DHT22` in `include/config.h` is `0`, so the node needs no DHT22 at all. Telemetry sends `"temp_c": null, "humidity_pct": null`, the OLED shows `--C --%RH`, and the dashboard simply has no temperature or humidity points. PM values are the raw PMS5003 atmospheric readings; the firmware applies no humidity correction to PM either way, so expect PM2.5 to read high in fog or very humid air (above about 70-80 % RH). To use a DHT22 later, wire it to GPIO27 and set `AQ_HAS_DHT22` to `1`.
 
 ## Serial commands
 

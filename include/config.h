@@ -51,7 +51,15 @@
 #define MQ135_WARMUP_MS 120000UL   // dossier: 60-120 s heater warm-up
 #define MQ135_ADC_OVERSAMPLE 16
 
-// ----- DHT22 -----------------------------------------------------------------
+// ----- DHT22 (optional) -----------------------------------------------------
+// Set to 1 only if a DHT22 is wired to PIN_DHT. With 0 (the default) the node
+// runs without it: temp_c and humidity_pct are sent as null, the OLED shows
+// "--", and MQ-135 compensation uses fixed defaults of 20 C / 33 % RH (the
+// datasheet reference point, correction factor ~1.0). Can also be set from
+// platformio.ini with build_flags = -DAQ_HAS_DHT22=1.
+#ifndef AQ_HAS_DHT22
+#define AQ_HAS_DHT22 0
+#endif
 #define PIN_DHT 27
 
 // ----- SSD1306 OLED, I2C 400 kHz --------------------------------------------
