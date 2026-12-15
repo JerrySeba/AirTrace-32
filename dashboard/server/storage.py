@@ -207,11 +207,29 @@ class SheetsStore(Store):
             raise StorageSetupError(
                 "GOOGLE_SERVICE_ACCOUNT_JSON is not valid JSON. Paste the entire key file, "
                 "from the first { to the last }.") from None
-        email = info.get("client_email", "the service account")
+        if isinstance(info, str):  # pasted with extra quotes around it
+            try:
+                info = json.loads(info)
+            except json.JSONDecodeError:
+                pass
+        if not isinstance(info, dict) or info.get("type") != "service_account" \
+                or not info.get("private_key") or not info.get("client_email"):
+            raise StorageSetupError(
+                "GOOGLE_SERVICE_ACCOUNT_JSON doesn't look like a service account key. It must be "
+                "the whole JSON key file from Google Cloud (IAM > Service accounts > Keys > "
+                "Add key > JSON), with \"type\": \"service_account\", private_key and client_email.")
+        if "\\n" in info["private_key"]:  # newlines escaped twice while pasting
+            info["private_key"] = info["private_key"].replace("\\n", "\n")
+        email = info["client_email"]
         sheet_id = os.environ["GOOGLE_SHEET_ID"].strip()
         try:
             client = gspread.service_account_from_dict(
                 info, scopes=["https://www.googleapis.com/auth/spreadsheets"])
+        except Exception as e:
+            raise StorageSetupError(
+                f"Google rejected the key in GOOGLE_SERVICE_ACCOUNT_JSON ({type(e).__name__}: {e}). "
+                "Paste the whole key file again, unchanged.") from None
+        try:
             book = client.open_by_key(sheet_id)
         except (PermissionError, gspread.SpreadsheetNotFound):
             raise StorageSetupError(
@@ -221,6 +239,11 @@ class SheetsStore(Store):
             raise StorageSetupError(
                 f"Google Sheets API error: {e}. If it says the API is disabled, enable "
                 "'Google Sheets API' in the Google Cloud project that owns the key.") from None
+        except Exception as e:  # e.g. google.auth RefreshError: key deleted or revoked
+            raise StorageSetupError(
+                f"Couldn't sign in to Google with the service account key ({type(e).__name__}: {e}). "
+                "If the key was deleted or the message says invalid_grant, make a new JSON key, "
+                "paste it into GOOGLE_SERVICE_ACCOUNT_JSON and redeploy.") from None
         title = os.environ.get("GOOGLE_SHEET_TAB", "readings")
         try:
             ws = book.worksheet(title)
@@ -355,4 +378,10 @@ class SheetsStore(Store):
 def store_from_env(default_db: Path) -> Store:
     if os.environ.get("GOOGLE_SHEET_ID"):
         return SheetsStore.from_env()
+    if os.environ.get("VERCEL"):
+        # Vercel's disk is read-only and wiped often, so SQLite can't work there.
+        raise StorageSetupError(
+            "GOOGLE_SHEET_ID is not set for this deployment. In Vercel open Settings > "
+            "Environment Variables, add GOOGLE_SHEET_ID and GOOGLE_SERVICE_ACCOUNT_JSON for "
+            "Production, then Deployments > ... > Redeploy.")
     return SQLiteStore(Path(os.environ.get("AIRTRACE_DB", default_db)))
