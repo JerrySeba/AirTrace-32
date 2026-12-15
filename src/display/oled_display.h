@@ -13,6 +13,7 @@ struct DisplayState {
   uint32_t satellites;
   bool gpsReceiving;
   const char* wifiLabel;  // "OK", "--", "OFF"
+  bool bleConnected;      // a laptop is connected over Bluetooth
   size_t queued;          // packets waiting in the offline buffer
 };
 

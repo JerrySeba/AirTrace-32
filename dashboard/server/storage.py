@@ -1,10 +1,11 @@
 """Where readings are kept.
 
-Two interchangeable stores with the same methods:
+Google Sheets is the project's database. Two stores share one interface:
 
-- SQLiteStore: a local file. Used on a laptop or any server with a disk.
-- SheetsStore: one Google Sheet, one row per reading. Used on Vercel, whose
-  filesystem is wiped between requests. Picked when GOOGLE_SHEET_ID is set.
+- SheetsStore: one Google Sheet, one row per reading. Used whenever
+  GOOGLE_SHEET_ID is set, which is always the case on Vercel.
+- SQLiteStore: a local file, only for trying things out on a laptop without
+  Google credentials, and for the tests.
 
 Rows move between the API and a store as flat dicts keyed by COLUMNS.
 """
@@ -23,13 +24,15 @@ from typing import Iterator, Optional
 
 COLUMNS = [
     "id", "device_id", "timestamp_utc", "received_utc", "lat", "lng", "gps_fix",
-    "pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3", "mq135_ppm", "temp_c",
-    "humidity_pct", "mq135_warmed_up", "sample_window",
+    "location_source", "pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3", "mq135_ppm",
+    "mq135_warmed_up", "sample_window", "via",
 ]
 DATA_COLUMNS = COLUMNS[1:]  # everything a caller supplies; "id" is assigned by the store
-FLOAT_COLUMNS = {"lat", "lng", "pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3", "mq135_ppm",
-                 "temp_c", "humidity_pct"}
+FLOAT_COLUMNS = {"lat", "lng", "pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3", "mq135_ppm"}
 INT_COLUMNS = {"gps_fix", "mq135_warmed_up", "sample_window"}
+# location_source: "gps" (the node's own fix), "laptop" (the browser that relayed
+# the reading over Bluetooth/USB filled in its own position) or "" (no position).
+# via: how the reading reached the server: "wifi", "bluetooth" or "usb".
 
 
 class StorageSetupError(RuntimeError):
@@ -53,7 +56,7 @@ class Store:
         raise NotImplementedError
 
     def rows(self, device_id: Optional[str] = None, since: Optional[datetime] = None,
-             until: Optional[datetime] = None, gps_only: bool = False,
+             until: Optional[datetime] = None, located_only: bool = False,
              not_null: Optional[str] = None, newest_first: bool = False,
              limit: Optional[int] = None) -> list[dict]:
         raise NotImplementedError
@@ -76,17 +79,17 @@ CREATE TABLE IF NOT EXISTS readings (
     device_id       TEXT    NOT NULL,
     timestamp_utc   TEXT    NOT NULL,
     received_utc    TEXT    NOT NULL,
-    lat             REAL    NOT NULL,
-    lng             REAL    NOT NULL,
+    lat             REAL,
+    lng             REAL,
     gps_fix         INTEGER NOT NULL,
+    location_source TEXT,
     pm1_0_ugm3      REAL,
     pm2_5_ugm3      REAL,
     pm10_ugm3       REAL,
     mq135_ppm       REAL,
-    temp_c          REAL,
-    humidity_pct    REAL,
     mq135_warmed_up INTEGER NOT NULL,
     sample_window   INTEGER NOT NULL,
+    via             TEXT,
     UNIQUE (device_id, timestamp_utc)
 );
 CREATE INDEX IF NOT EXISTS idx_readings_ts ON readings (timestamp_utc);
@@ -127,7 +130,7 @@ class SQLiteStore(Store):
             )
             return conn.total_changes - before
 
-    def rows(self, device_id=None, since=None, until=None, gps_only=False,
+    def rows(self, device_id=None, since=None, until=None, located_only=False,
              not_null=None, newest_first=False, limit=None) -> list[dict]:
         clauses, params = [], []
         if device_id:
@@ -136,8 +139,8 @@ class SQLiteStore(Store):
             clauses.append("timestamp_utc >= ?"); params.append(iso(since))
         if until:
             clauses.append("timestamp_utc <= ?"); params.append(iso(until))
-        if gps_only:
-            clauses.append("gps_fix = 1")
+        if located_only:
+            clauses.append("lat IS NOT NULL AND lng IS NOT NULL")
         if not_null:
             assert not_null in FLOAT_COLUMNS
             clauses.append(f"{not_null} IS NOT NULL")
@@ -186,7 +189,8 @@ class SheetsStore(Store):
         self._lock = threading.Lock()
         self._cache: Optional[list[dict]] = None
         self._cache_at = 0.0
-        self._has_header = False
+        self._header: list[str] = []
+        self._data_rows = 0
 
     @classmethod
     def from_env(cls) -> "SheetsStore":
@@ -222,46 +226,74 @@ class SheetsStore(Store):
             ws = book.worksheet(title)
         except gspread.WorksheetNotFound:
             ws = book.add_worksheet(title=title, rows=1000, cols=len(DATA_COLUMNS))
+        except gspread.exceptions.APIError as e:
+            raise StorageSetupError(f"Google Sheets API error while opening tab '{title}': {e}") from None
         return cls(ws)
 
     # -- reading ----------------------------------------------------------
 
     @staticmethod
-    def _parse(values: list, row_number: int) -> Optional[dict]:
-        values = list(values) + [""] * (len(DATA_COLUMNS) - len(values))
+    def _parse(values: list, header: list[str], row_number: int) -> Optional[dict]:
+        """One sheet row -> dict, matching cells to columns by the header names,
+        so a column someone added by hand on the right is simply ignored."""
+        cells = dict(zip(header, values))
         row: dict = {"id": row_number - 1}
-        for col, v in zip(DATA_COLUMNS, values):
-            if v == "" or v is None:
-                row[col] = None
-            elif col in FLOAT_COLUMNS:
-                row[col] = float(v)
-            elif col in INT_COLUMNS:
-                row[col] = int(float(v)) if not isinstance(v, bool) else int(v)
-            else:
-                row[col] = str(v)
-        if not row["device_id"] or not row["timestamp_utc"] or row["lat"] is None or row["lng"] is None:
+        for col in DATA_COLUMNS:
+            v = cells.get(col, "")
+            try:
+                if v == "" or v is None:
+                    row[col] = None
+                elif col in FLOAT_COLUMNS:
+                    row[col] = float(v)
+                elif col in INT_COLUMNS:
+                    row[col] = int(v) if isinstance(v, bool) else int(float(v))
+                else:
+                    row[col] = str(v)
+            except (TypeError, ValueError):
+                row[col] = None  # a cell someone typed text into
+        if not row["device_id"] or not row["timestamp_utc"]:
             return None  # blank or hand-edited row
+        for col in ("gps_fix", "mq135_warmed_up"):
+            row[col] = row[col] or 0
+        row["sample_window"] = row["sample_window"] or 1
         return row
 
     def _load(self, force: bool = False) -> list[dict]:
         with self._lock:
             if force or self._cache is None or time.monotonic() - self._cache_at > self.CACHE_SECONDS:
                 values = self.ws.get_all_values(value_render_option="UNFORMATTED_VALUE")
+                header = [str(h).strip() for h in values[0]] if values else []
                 rows, seen = [], set()
-                for i, v in enumerate(values[1:], start=2):  # row 1 is the header
-                    r = self._parse(v, i)
-                    if r is None:
-                        continue
-                    key = (r["device_id"], r["timestamp_utc"])
-                    if key in seen:  # two requests raced; keep the first copy
-                        continue
-                    seen.add(key)
-                    rows.append(r)
+                if "device_id" in header:
+                    for i, v in enumerate(values[1:], start=2):  # row 1 is the header
+                        r = self._parse(v, header, i)
+                        if r is None:
+                            continue
+                        key = (r["device_id"], r["timestamp_utc"])
+                        if key in seen:  # two requests raced; keep the first copy
+                            continue
+                        seen.add(key)
+                        rows.append(r)
                 self._cache, self._cache_at = rows, time.monotonic()
-                self._has_header = bool(values) and values[0][:1] == ["device_id"]
+                self._header = header
+                self._data_rows = max(len(values) - 1, 0)
             return self._cache
 
     # -- writing ----------------------------------------------------------
+
+    def _check_header(self) -> None:
+        """Write the header into an empty sheet; refuse a sheet laid out differently."""
+        if self._header[:len(DATA_COLUMNS)] == DATA_COLUMNS:
+            return
+        if self._data_rows == 0 and not any(self._header):
+            self.ws.update([DATA_COLUMNS], "A1", value_input_option="RAW")
+            self._header = list(DATA_COLUMNS)
+            return
+        tab = getattr(self.ws, "title", "readings")
+        raise StorageSetupError(
+            f"The '{tab}' tab of the Google Sheet already holds other data or an older "
+            "column layout. Clear that tab, or set GOOGLE_SHEET_TAB to a new tab name "
+            "(for example readings_v2) and redeploy; the tab is created for you.")
 
     def insert(self, rows: list[dict]) -> int:
         # Checked against the cached copy (at most CACHE_SECONDS old) to save a
@@ -278,13 +310,12 @@ class SheetsStore(Store):
                     new.append(r)
             if not new:
                 return 0
-            if not self._has_header:
-                self.ws.update([DATA_COLUMNS], "A1", value_input_option="RAW")
-                self._has_header = True
+            self._check_header()
             self.ws.append_rows(
                 [["" if r[c] is None else r[c] for c in DATA_COLUMNS] for r in new],
                 value_input_option="RAW", table_range="A1",
             )
+            self._data_rows += len(new)
             next_id = (existing[-1]["id"] + 1) if existing else 1
             for i, r in enumerate(new):
                 self._cache.append({"id": next_id + i, **{c: r[c] for c in DATA_COLUMNS}})
@@ -292,7 +323,7 @@ class SheetsStore(Store):
 
     # -- queries ----------------------------------------------------------
 
-    def rows(self, device_id=None, since=None, until=None, gps_only=False,
+    def rows(self, device_id=None, since=None, until=None, located_only=False,
              not_null=None, newest_first=False, limit=None) -> list[dict]:
         lo = iso(since) if since else None
         hi = iso(until) if until else None
@@ -301,7 +332,7 @@ class SheetsStore(Store):
             if (not device_id or r["device_id"] == device_id)
             and (lo is None or r["timestamp_utc"] >= lo)
             and (hi is None or r["timestamp_utc"] <= hi)
-            and (not gps_only or r["gps_fix"] == 1)
+            and (not located_only or (r["lat"] is not None and r["lng"] is not None))
             and (not not_null or r[not_null] is not None)
         ]
         out.sort(key=lambda r: (r["timestamp_utc"], r["id"]), reverse=newest_first)

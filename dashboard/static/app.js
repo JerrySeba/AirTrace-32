@@ -13,8 +13,6 @@
     pm10:     { label: "PM10",  unit: "µg/m³", key: "pm10_ugm3",  bands: [50, 100, 250, 350, 430], max: 430 },
     pm1_0:    { label: "PM1.0", unit: "µg/m³", key: "pm1_0_ugm3", bands: null, max: 200 },
     mq135:    { label: "MQ-135", unit: "ppm",  key: "mq135_ppm",  bands: null, max: 800 },
-    temp:     { label: "Temp",  unit: "°C",    key: "temp_c",      bands: null, max: 45 },
-    humidity: { label: "Humidity", unit: "%",  key: "humidity_pct", bands: null, max: 100 },
   };
   // Blue → yellow → red ramp for metrics without official bands (matches the CSS legend).
   const CONTINUOUS_STOPS = [[0, [44, 123, 182]], [0.25, [171, 217, 233]], [0.5, [255, 255, 191]], [0.75, [253, 174, 97]], [1, [215, 25, 28]]];
@@ -130,7 +128,7 @@
       devices.map((d) => `<option value="${d.device_id}">${d.device_id}</option>`).join("");
     els.device.value = current;
 
-    const headline = METRICS[metric].bands ? metric : "pm2_5";
+    const headline = metric;  // what the map shows, so a node without a PMS5003 still reads well
     const hm = METRICS[headline];
     els.cards.innerHTML = "";
     for (const d of devices) {
@@ -142,7 +140,9 @@
       card.style.setProperty("--band", bi >= 0 ? NAQI_COLORS[bi] : "#999");
       card.style.setProperty("--band-ink", bi >= 0 ? NAQI_INK[bi] : "#fff");
       const warns = [];
-      if (!r.location.gps_fix) warns.push("No GPS fix, kept off the map");
+      const located = r.location.lat != null;
+      if (!located) warns.push("No position, kept off the map");
+      else if (r.location.source === "laptop") warns.push("Placed at the laptop's location (no GPS fix)");
       if (!r.status.mq135_warmed_up) warns.push("MQ-135 still warming up");
       card.innerHTML = `
         <div class="top"><span class="name">${d.device_id}</span><span class="ago">${ago(r.timestamp_utc)}</span></div>
@@ -152,13 +152,12 @@
           <div>PM1.0<b>${fmt(s.pm1_0_ugm3)}</b></div>
           <div>PM10<b>${fmt(s.pm10_ugm3)}</b></div>
           <div>MQ-135<b>${fmt(s.mq135_ppm)}</b></div>
-          <div>Temp<b>${fmt(s.temp_c, 1)} °C</b></div>
-          <div>Humidity<b>${fmt(s.humidity_pct)} %</b></div>
           <div>Readings<b>${d.reading_count}</b></div>
+          <div>Via<b>${r.via || "–"}</b></div>
         </div>
         ${warns.length ? `<div class="warn">${warns.join(" · ")}</div>` : ""}`;
       card.addEventListener("click", () => {
-        if (r.location.gps_fix) map.flyTo([r.location.lat, r.location.lng], 16);
+        if (located) map.flyTo([r.location.lat, r.location.lng], 16);
       });
       els.cards.appendChild(card);
     }

@@ -1,7 +1,12 @@
 """AirTrace 32 ingestion API and heatmap dashboard server.
 
-Accepts the telemetry JSON payload from dossier section 5, stores it in SQLite,
-and serves the Leaflet heatmap page plus JSON and CSV read endpoints.
+Accepts the telemetry JSON payload from dossier section 5, stores it in a
+Google Sheet (SQLite only for local testing without Google credentials), and
+serves the Leaflet heatmap page plus JSON and CSV read endpoints.
+
+Readings arrive two ways: the node POSTs them itself over Wi-Fi, or the
+dashboard page reads them from the node over Bluetooth (or USB) in the
+browser and POSTs them here (static/live.js).
 
 Run from the dashboard/ folder:
     uvicorn server.app:app --reload --host 0.0.0.0 --port 8000
@@ -44,10 +49,8 @@ METRICS = {
     "pm2_5": "pm2_5_ugm3",
     "pm10": "pm10_ugm3",
     "mq135": "mq135_ppm",
-    "temp": "temp_c",
-    "humidity": "humidity_pct",
 }
-MetricName = Literal["pm1_0", "pm2_5", "pm10", "mq135", "temp", "humidity"]
+MetricName = Literal["pm1_0", "pm2_5", "pm10", "mq135"]
 
 CSV_COLUMNS = COLUMNS
 
@@ -57,9 +60,13 @@ CSV_COLUMNS = COLUMNS
 # --------------------------------------------------------------------------
 
 class Location(BaseModel):
-    lat: float = Field(ge=-90, le=90)
-    lng: float = Field(ge=-180, le=180)
-    gps_fix: bool = True
+    # null until the GPS has a fix (the firmware sends null rather than 0, 0)
+    lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    lng: Optional[float] = Field(default=None, ge=-180, le=180)
+    gps_fix: bool = False
+    # "gps", or "laptop" when the dashboard filled in the browser's position
+    # for a node without a fix. Worked out from gps_fix when missing.
+    source: Optional[Literal["gps", "laptop"]] = None
 
 
 class Sensors(BaseModel):
@@ -67,8 +74,6 @@ class Sensors(BaseModel):
     pm2_5_ugm3: Optional[float] = Field(default=None, ge=0, le=2000)
     pm10_ugm3: Optional[float] = Field(default=None, ge=0, le=2000)
     mq135_ppm: Optional[float] = Field(default=None, ge=0, le=10000)
-    temp_c: Optional[float] = Field(default=None, ge=-40, le=85)
-    humidity_pct: Optional[float] = Field(default=None, ge=0, le=100)
 
 
 class Status(BaseModel):
@@ -78,15 +83,21 @@ class Status(BaseModel):
 
 class Reading(BaseModel):
     device_id: str = Field(min_length=1, max_length=64)
-    timestamp_utc: datetime
-    location: Location
+    # null when the node's clock isn't set yet (no GPS time, no NTP); the
+    # server then uses the time the reading arrived.
+    timestamp_utc: Optional[datetime] = None
+    location: Location = Location()
     sensors: Sensors
     status: Status = Status()
+    # How it reached the server. The node's own Wi-Fi POSTs leave it out.
+    via: Literal["wifi", "bluetooth", "usb"] = "wifi"
 
     @field_validator("timestamp_utc")
     @classmethod
-    def to_utc(cls, v: datetime) -> datetime:
+    def to_utc(cls, v: Optional[datetime]) -> Optional[datetime]:
         # Naive timestamps are assumed to already be UTC.
+        if v is None:
+            return None
         if v.tzinfo is None:
             return v.replace(tzinfo=timezone.utc)
         return v.astimezone(timezone.utc)
@@ -117,18 +128,23 @@ def insert_readings(readings: list[Reading]) -> int:
     Wi-Fi drop and some packets had already reached the server.
     """
     now = iso(datetime.now(timezone.utc))
-    rows = [
-        {
-            "device_id": r.device_id, "timestamp_utc": iso(r.timestamp_utc), "received_utc": now,
-            "lat": r.location.lat, "lng": r.location.lng, "gps_fix": int(r.location.gps_fix),
+    rows = []
+    for r in readings:
+        loc = r.location
+        located = loc.lat is not None and loc.lng is not None
+        source = (loc.source or ("gps" if loc.gps_fix else "laptop")) if located else None
+        rows.append({
+            "device_id": r.device_id,
+            "timestamp_utc": iso(r.timestamp_utc) if r.timestamp_utc else now,
+            "received_utc": now,
+            "lat": loc.lat if located else None, "lng": loc.lng if located else None,
+            "gps_fix": int(loc.gps_fix), "location_source": source,
             "pm1_0_ugm3": r.sensors.pm1_0_ugm3, "pm2_5_ugm3": r.sensors.pm2_5_ugm3,
             "pm10_ugm3": r.sensors.pm10_ugm3, "mq135_ppm": r.sensors.mq135_ppm,
-            "temp_c": r.sensors.temp_c, "humidity_pct": r.sensors.humidity_pct,
             "mq135_warmed_up": int(r.status.mq135_warmed_up),
             "sample_window": r.status.sample_window,
-        }
-        for r in readings
-    ]
+            "via": r.via,
+        })
     return get_store().insert(rows)
 
 
@@ -139,13 +155,14 @@ def row_to_payload(row: dict) -> dict:
         "device_id": row["device_id"],
         "timestamp_utc": row["timestamp_utc"],
         "received_utc": row["received_utc"],
-        "location": {"lat": row["lat"], "lng": row["lng"], "gps_fix": bool(row["gps_fix"])},
-        "sensors": {k: row[k] for k in (
-            "pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3", "mq135_ppm", "temp_c", "humidity_pct")},
+        "location": {"lat": row["lat"], "lng": row["lng"], "gps_fix": bool(row["gps_fix"]),
+                     "source": row.get("location_source")},
+        "sensors": {k: row[k] for k in ("pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3", "mq135_ppm")},
         "status": {
             "mq135_warmed_up": bool(row["mq135_warmed_up"]),
             "sample_window": row["sample_window"],
         },
+        "via": row.get("via"),
     }
 
 
@@ -154,21 +171,23 @@ def row_to_payload(row: dict) -> dict:
 # --------------------------------------------------------------------------
 
 def forward_to_thingspeak(readings: list[Reading]) -> None:
-    """Field map: 1 PM1.0, 2 PM2.5, 3 PM10, 4 MQ-135, 5 temp, 6 humidity, 7 lat, 8 lng.
+    """Field map: 1 PM1.0, 2 PM2.5, 3 PM10, 4 MQ-135, 7 lat, 8 lng (5 and 6 unused).
 
     ThingSpeak free accounts accept one update every 15 s per channel, so only
     the newest reading in a batch is sent.
     """
     if not THINGSPEAK_WRITE_KEY or not readings:
         return
-    r = max(readings, key=lambda x: x.timestamp_utc)
+    r = readings[-1]
+    stamped = [x for x in readings if x.timestamp_utc]
+    if stamped:
+        r = max(stamped, key=lambda x: x.timestamp_utc)
     s = r.sensors
     fields = {
         "api_key": THINGSPEAK_WRITE_KEY,
-        "created_at": iso(r.timestamp_utc),
+        "created_at": iso(r.timestamp_utc) if r.timestamp_utc else None,
         "field1": s.pm1_0_ugm3, "field2": s.pm2_5_ugm3, "field3": s.pm10_ugm3,
-        "field4": s.mq135_ppm, "field5": s.temp_c, "field6": s.humidity_pct,
-        "field7": r.location.lat, "field8": r.location.lng,
+        "field4": s.mq135_ppm, "field7": r.location.lat, "field8": r.location.lng,
     }
     data = urllib.parse.urlencode({k: v for k, v in fields.items() if v is not None}).encode()
     try:
@@ -234,9 +253,10 @@ def heatmap(
     until: Optional[datetime] = None,
     limit: int = Query(default=20000, ge=1, le=200000),
 ) -> dict:
-    """Compact [lat, lng, value] triples for the map. Only readings with a GPS fix."""
+    """Compact [lat, lng, value] triples for the map. Only readings with a position
+    (the node's GPS fix, or the laptop's position for Bluetooth/USB readings)."""
     col = METRICS[metric]
-    rows = get_store().rows(device_id, since, until, gps_only=True, not_null=col,
+    rows = get_store().rows(device_id, since, until, located_only=True, not_null=col,
                             newest_first=True, limit=limit)
     return {"metric": metric, "count": len(rows),
             "points": [[r["lat"], r["lng"], r[col]] for r in rows]}

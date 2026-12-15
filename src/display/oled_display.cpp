@@ -59,6 +59,10 @@ void OledDisplay::render(const DisplayState& s) {
     oled_.print(F(" ppm"));
   }
 
+  oled_.setCursor(0, 42);
+  oled_.print(F("BT "));
+  oled_.print(s.bleConnected ? F("laptop linked") : F("waiting"));
+
   oled_.setCursor(0, 54);
   oled_.print(F("GPS "));
   if (s.gpsFix) {

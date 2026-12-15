@@ -18,6 +18,27 @@
 
 <main>
   <aside>
+    <section class="live">
+      <h2>Live from the node</h2>
+      <div class="live-buttons">
+        <button id="live-bt" class="button" type="button">Connect Bluetooth</button>
+        <button id="live-usb" class="button secondary" type="button">USB cable</button>
+        <button id="live-stop" class="button secondary" type="button" hidden>Disconnect</button>
+      </div>
+      <p id="live-state" class="live-state">Not connected</p>
+      <p id="live-help" class="hint warn" hidden></p>
+      <div id="live-values" class="live-values" hidden></div>
+      <label class="check"><input type="checkbox" id="live-save" checked> Save readings to the Google Sheet</label>
+      <label class="check"><input type="checkbox" id="live-laptop-loc" checked> Use this laptop's location when the node has no GPS fix</label>
+      <details>
+        <summary>Settings</summary>
+        <label>API key (only if AIRTRACE_API_KEY is set on the server)
+          <input id="live-api-key" type="password" autocomplete="off" placeholder="leave empty if not set">
+        </label>
+        <p class="hint">Kept in this browser only. Readings that can't be saved (no internet) wait here and are sent later.</p>
+      </details>
+    </section>
+
     <section class="controls">
       <label>Pollutant
         <select id="metric">
@@ -25,8 +46,6 @@
           <option value="pm10">PM10 (µg/m³)</option>
           <option value="pm1_0">PM1.0 (µg/m³)</option>
           <option value="mq135">MQ-135 gas (ppm)</option>
-          <option value="temp">Temperature (°C)</option>
-          <option value="humidity">Humidity (%)</option>
         </select>
       </label>
       <label>Time window
@@ -61,5 +80,6 @@
 
 <script src="/static/vendor/leaflet/leaflet.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/live.js"></script>
 </body>
 </html>

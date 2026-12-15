@@ -1,10 +1,11 @@
 // Board pinout and tunables. Change pins here only.
 //
-// Pin map = corrected wiring plan v2 (project file wiring/wiring-v2.md), which
-// replaces the dossier's section 4 table: GPS moved off strapping pin GPIO2,
-// MQ-135 divider changed to 10k/10k. Board: ESP32-WROOM-32 DevKit (not WROVER,
-// not C6/S3). To go back to the dossier wiring: GPS RX 4 / TX 2, divider
-// bottom 20k.
+// Pin map = the bench wiring verified on 15 Dec 2026: GPS on UART2 (GPIO16/17),
+// MQ-135 on GPIO34, OLED on I2C 21/22. The PMS5003 is optional and sits on
+// UART1 (GPIO26/25); with nothing connected there the PM values are sent as
+// null. Board: classic ESP32-WROOM-32 DevKit ("ESP32 Dev Module"), not WROVER
+// and not C3/C6/S3 (the Bluetooth link needs the classic ESP32's BLE radio,
+// and the pins differ on the others). No temperature/humidity sensor.
 #pragma once
 
 #include <stdint.h>
@@ -17,21 +18,34 @@
 #include "secrets.example.h"
 #endif
 
+// Wi-Fi uploads are compiled in only when secrets.h exists. Without it the
+// node sends over Bluetooth and USB only, and the firmware is small enough for
+// the default "Default 4MB with spiffs" partition scheme. With Wi-Fi AND
+// Bluetooth the image is ~1.35 MB: pick "Minimal SPIFFS" in the Arduino IDE
+// (PlatformIO does this in platformio.ini).
+#ifndef AQ_ENABLE_WIFI
+#if __has_include("secrets.h")
+#define AQ_ENABLE_WIFI 1
+#else
+#define AQ_ENABLE_WIFI 0
+#endif
+#endif
+
 // ----- Identity --------------------------------------------------------------
 #ifndef AQ_DEVICE_ID
 #define AQ_DEVICE_ID "ece_aqi_node_01"
 #endif
 
-// ----- PMS5003 on UART2 (9600 8N1) -----------------------------------------
-#define PIN_PMS_RX 16  // ESP32 RX2 <- PMS5003 TX
-#define PIN_PMS_TX 17  // ESP32 TX2 -> PMS5003 RX
-#define PMS_BAUD 9600
-
-// ----- NEO-6M GPS on UART1 (9600 NMEA) -------------------------------------
-// UART1's default pins are the flash chip, so it is always remapped here.
-#define PIN_GPS_RX 26  // ESP32 RX1 <- GPS TX
-#define PIN_GPS_TX 25  // ESP32 TX1 -> GPS RX (optional; firmware never sends)
+// ----- NEO-6M GPS on UART2 (9600 NMEA), verified on the bench ---------------
+#define PIN_GPS_RX 16  // ESP32 RX2 <- GPS TX
+#define PIN_GPS_TX 17  // ESP32 TX2 -> GPS RX (optional; firmware never sends)
 #define GPS_BAUD 9600
+
+// ----- PMS5003 on UART1 (9600 8N1), optional --------------------------------
+// UART1's default pins are the flash chip, so it is always remapped here.
+#define PIN_PMS_RX 26  // ESP32 RX1 <- PMS5003 TX
+#define PIN_PMS_TX 25  // ESP32 TX1 -> PMS5003 RX
+#define PMS_BAUD 9600
 
 // ----- MQ-135 analog via 10k / 10k divider on ADC1 --------------------------
 #define PIN_MQ135_ADC 34  // ADC1_CH6 (ADC2 can't be used while Wi-Fi is on)
@@ -58,6 +72,14 @@
 #define OLED_I2C_ADDR 0x3C
 #define OLED_WIDTH 128
 #define OLED_HEIGHT 64
+
+// ----- Bluetooth (BLE) link to the laptop -------------------------------------
+// Name shown in Chrome's Bluetooth chooser. Keep it under 29 characters.
+#ifndef BLE_DEVICE_NAME
+#define BLE_DEVICE_NAME "AirTrace-32"
+#endif
+#define BLE_TX_POWER_DBM 9    // max on ESP32; lower it to save battery
+#define BLE_PREFERRED_MTU 247 // asks the laptop for big packets; 23 still works
 
 // ----- Timing (all non-blocking, see lib/aq_core/src/scheduler.h) -----------
 #define FILTER_WINDOW 10                 // dossier: 10-sample moving average

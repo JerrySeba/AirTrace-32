@@ -116,20 +116,22 @@ The fake device names start with `sim_`. To remove them before the real
 survey, delete those rows in the Sheet (use Data → Create a filter on the
 `device_id` column, filter to `sim_`, select the rows, delete).
 
-## Step 6. Point the ESP32 at it
+## Step 6. Connect the ESP32 over Bluetooth
 
-In the Phase 1 firmware, POST each reading (or a JSON array of buffered
-readings) to:
+Open your Vercel link in Chrome or Edge on the laptop, click **Connect
+Bluetooth** and pick **AirTrace-32**. Each reading the node sends is saved
+to the Sheet through the dashboard. If you set `AIRTRACE_API_KEY`, open
+**Settings** in the "Live from the node" panel and enter it once (it is kept
+in that browser). Full steps, including the Chrome flag needed on Linux, are
+in the main README under "Connect the node to the laptop over Bluetooth".
+
+Optional: the node can also upload by itself over Wi-Fi. Put this in
+`secrets.h` (see `include/secrets.example.h`):
 
 ```
-https://YOUR-APP.vercel.app/api/readings
-Content-Type: application/json
-X-API-Key: YOUR-API-KEY
+INGEST_URL     "https://YOUR-APP.vercel.app/api/readings"
+INGEST_API_KEY "YOUR-API-KEY"
 ```
-
-Vercel only serves HTTPS, so use `WiFiClientSecure` on the ESP32. For a
-student build, `client.setInsecure()` is the simple option. It still encrypts
-the data but doesn't check the certificate.
 
 ## Limits to know
 

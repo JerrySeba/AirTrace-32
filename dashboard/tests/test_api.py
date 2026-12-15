@@ -10,7 +10,7 @@ SAMPLE = {
     "timestamp_utc": "2026-12-12T07:15:00Z",
     "location": {"lat": 12.9177, "lng": 77.6238, "gps_fix": True},
     "sensors": {"pm1_0_ugm3": 78, "pm2_5_ugm3": 115, "pm10_ugm3": 164,
-                "mq135_ppm": 412.5, "temp_c": 24.6, "humidity_pct": 62.1},
+                "mq135_ppm": 412.5},
     "status": {"mq135_warmed_up": True, "sample_window": 10},
 }
 
@@ -64,8 +64,9 @@ def test_ingest_dossier_example_and_read_back(client):
     assert len(rows) == 1
     r = rows[0]
     assert r["sensors"] == SAMPLE["sensors"]
-    assert r["location"] == SAMPLE["location"]
+    assert r["location"] == {**SAMPLE["location"], "source": "gps"}
     assert r["timestamp_utc"] == "2026-12-12T07:15:00Z"
+    assert r["via"] == "wifi"
 
 
 def test_batch_flush_skips_duplicates(client):
@@ -87,11 +88,12 @@ def test_rejects_bad_payload(client):
     assert client.post("/api/readings", json=missing).status_code == 422
 
 
-def test_heatmap_excludes_no_fix_and_null_values(client):
+def test_heatmap_excludes_unlocated_and_null_values(client):
     client.post("/api/readings", json=[
         SAMPLE,
+        # what the firmware sends without a GPS fix
         reading(timestamp_utc="2026-12-12T07:16:00Z",
-                location={"lat": 12.9, "lng": 77.6, "gps_fix": False}),
+                location={"lat": None, "lng": None, "gps_fix": False}),
         reading(timestamp_utc="2026-12-12T07:17:00Z",
                 sensors={**SAMPLE["sensors"], "mq135_ppm": None}),
     ])
@@ -144,6 +146,36 @@ def test_dashboard_page_served(client):
     assert client.get("/static/vendor/leaflet/leaflet.js").status_code == 200
 
 
+def test_firmware_packet_without_fix_or_clock(client):
+    """Exactly what the node prints/sends indoors before GPS and NTP."""
+    pkt = {"device_id": "ece_aqi_node_01", "timestamp_utc": None,
+           "location": {"lat": None, "lng": None, "gps_fix": False},
+           "sensors": {"pm1_0_ugm3": None, "pm2_5_ugm3": None, "pm10_ugm3": None,
+                       "mq135_ppm": None},
+           "status": {"mq135_warmed_up": False, "sample_window": 10, "uptime_ms": 4000}}
+    assert client.post("/api/readings", json=pkt).status_code == 201
+    r = client.get("/api/readings").json()[0]
+    assert r["timestamp_utc"] == r["received_utc"]
+    assert r["location"] == {"lat": None, "lng": None, "gps_fix": False, "source": None}
+    assert client.get("/api/heatmap").json()["count"] == 0
+    assert client.get("/api/devices").json()[0]["reading_count"] == 1
+
+
+def test_bluetooth_relay_with_laptop_position(client):
+    """The dashboard page relays a Bluetooth packet and adds the laptop's position."""
+    pkt = reading(location={"lat": 12.97, "lng": 77.59, "gps_fix": False, "source": "laptop"},
+                  via="bluetooth")
+    assert client.post("/api/readings", json=pkt).status_code == 201
+    r = client.get("/api/readings").json()[0]
+    assert r["via"] == "bluetooth" and r["location"]["source"] == "laptop"
+    assert client.get("/api/heatmap").json()["points"] == [[12.97, 77.59, 115.0]]
+    assert client.post("/api/readings", json=reading(via="pigeon")).status_code == 422
+
+
+def test_removed_metrics_rejected(client):
+    assert client.get("/api/heatmap", params={"metric": "temp"}).status_code == 422
+
+
 def test_sheets_layout_and_hand_edits(tmp_path, monkeypatch):
     """Header goes in row 1, values stay typed, and junk rows are ignored."""
     import server.app as app_module
@@ -167,3 +199,21 @@ def test_sheets_layout_and_hand_edits(tmp_path, monkeypatch):
         c.get("/api/heatmap")
         c.get("/api/devices")
     assert ws.reads == before
+
+
+def test_sheets_reads_by_header_and_refuses_old_layout():
+    from server.storage import DATA_COLUMNS, SheetsStore, StorageSetupError
+    ws = FakeWorksheet()
+    # Columns in another order plus a note column: still read by name.
+    header = list(reversed(DATA_COLUMNS)) + ["notes"]
+    row = dict(device_id="n1", timestamp_utc="2026-12-12T07:15:00Z", received_utc="x",
+               lat=12.9, lng=77.6, gps_fix=1, location_source="gps", pm1_0_ugm3="",
+               pm2_5_ugm3=50, pm10_ugm3="", mq135_ppm="", mq135_warmed_up=1,
+               sample_window=10, via="wifi")
+    ws.values = [header, [row[c] for c in reversed(DATA_COLUMNS)] + ["hello"]]
+    store = SheetsStore(ws)
+    got = store.rows()
+    assert len(got) == 1 and got[0]["pm2_5_ugm3"] == 50.0 and got[0]["lat"] == 12.9
+    # Writing into a tab with a different layout is refused with a clear fix.
+    with pytest.raises(StorageSetupError, match="GOOGLE_SHEET_TAB"):
+        store.insert([{**row, "timestamp_utc": "2026-12-12T08:00:00Z"}])

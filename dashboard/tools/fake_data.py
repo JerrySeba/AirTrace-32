@@ -100,25 +100,21 @@ def make_reading(s: Site, ts: datetime, rng: random.Random, warmed_up: bool) -> 
     pm10 = pm25 * s.pm10_ratio * rng.uniform(0.92, 1.08)
     pm1 = pm25 * rng.uniform(0.62, 0.72)
 
-    local_hour = ts.astimezone(IST).hour + ts.astimezone(IST).minute / 60
-    temp = 23.5 + 5.5 * math.sin((local_hour - 9) / 24 * 2 * math.pi) + rng.gauss(0, 0.3)
-    humidity = min(98.0, max(25.0, 62 - 2.6 * (temp - 23.5) + rng.gauss(0, 1.5)))
     mq = s.mq135_base * (0.75 + 0.35 * closeness) * rush_factor(ts, s.traffic * 0.6)
     mq *= rng.uniform(0.95, 1.05)
 
     gps_fix = rng.random() > 0.02  # occasional fix loss under flyovers
-    lat, lng = lat_lng(s, rng)
+    lat, lng = lat_lng(s, rng) if gps_fix else (None, None)
     return {
         "device_id": s.device_id,
         "timestamp_utc": ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "location": {"lat": round(lat, 6), "lng": round(lng, 6), "gps_fix": gps_fix},
+        "location": {"lat": round(lat, 6) if gps_fix else None,
+                     "lng": round(lng, 6) if gps_fix else None, "gps_fix": gps_fix},
         "sensors": {
             "pm1_0_ugm3": round(pm1),
             "pm2_5_ugm3": round(pm25),
             "pm10_ugm3": round(pm10),
             "mq135_ppm": round(mq, 1) if warmed_up else None,
-            "temp_c": round(temp, 1),
-            "humidity_pct": round(humidity, 1),
         },
         "status": {"mq135_warmed_up": warmed_up, "sample_window": 10},
     }

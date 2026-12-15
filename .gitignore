@@ -2,6 +2,7 @@
 .pio/
 .vscode/
 include/secrets.h
+arduino/AirTrace32/secrets.h
 *.o
 
 # Dashboard (Python)

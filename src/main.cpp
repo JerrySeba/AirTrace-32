@@ -3,6 +3,10 @@
 // loop() never blocks: it drains both sensor UARTs on every pass and lets the
 // cooperative scheduler run the periodic jobs below.
 //
+// Every 10 s a JSON packet is built and sent three ways: printed to Serial,
+// sent over Bluetooth LE to the dashboard page on the laptop, and (only if
+// secrets.h has Wi-Fi settings) POSTed to the dashboard API.
+//
 // Serial commands (115200 baud, newline-terminated):
 //   status   print sensor, GPS and uplink diagnostics
 //   cal      MQ-135 clean-air calibration (outdoors, after warm-up)
@@ -15,6 +19,7 @@
 #include "config.h"
 #include "display/oled_display.h"
 #include "moving_average.h"
+#include "net/ble_link.h"
 #include "net/uplink.h"
 #include "scheduler.h"
 #include "sensors/gps_sensor.h"
@@ -29,6 +34,7 @@ GpsSensor gps;
 Mq135Sensor mq135;
 OledDisplay display;
 Uplink uplink;
+BleLink ble;
 aq::Scheduler scheduler;
 
 aq::MovingAverage<FILTER_WINDOW> pm1Avg;
@@ -76,6 +82,7 @@ void refreshDisplay(uint32_t now) {
   s.satellites = gps.satellites();
   s.gpsReceiving = gps.receivingData();
   s.wifiLabel = uplink.label();
+  s.bleConnected = ble.connected();
   s.queued = uplink.queued();
   display.render(s);
 }
@@ -104,7 +111,8 @@ void publish(uint32_t now) {
     Serial.println(F("[publish] payload too large for PACKET_SLOT_BYTES"));
     return;
   }
-  Serial.println(packet);  // also handy for logging to a laptop over USB
+  Serial.println(packet);  // also read by the dashboard's "USB cable" option
+  ble.publish(packet);
   uplink.enqueue(packet);
 }
 
@@ -129,6 +137,9 @@ void printStatus(uint32_t now) {
                 uplink.wifiConnected() ? "connected" : "down",
                 static_cast<unsigned>(uplink.queued()), static_cast<unsigned long>(uplink.sent()),
                 static_cast<unsigned long>(uplink.dropped()), uplink.lastHttpStatus());
+  Serial.printf("  Bluetooth \"%s\" %s, MTU %u, packets sent %lu\n", BLE_DEVICE_NAME,
+                ble.connected() ? "connected" : "advertising (not connected)",
+                static_cast<unsigned>(ble.mtu()), static_cast<unsigned long>(ble.sent()));
   Serial.printf("  OLED %s, free heap %u\n", display.present() ? "ok" : "NOT FOUND",
                 static_cast<unsigned>(ESP.getFreeHeap()));
 }
@@ -172,10 +183,11 @@ void setup() {
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ_HZ);
   if (!display.begin(OLED_I2C_ADDR)) Serial.println(F("[oled] not found at 0x3C, continuing"));
 
-  pms.begin(Serial2, PIN_PMS_RX, PIN_PMS_TX, PMS_BAUD, UART_RX_BUFFER_BYTES);
-  gps.begin(Serial1, PIN_GPS_RX, PIN_GPS_TX, GPS_BAUD, UART_RX_BUFFER_BYTES);
+  gps.begin(Serial2, PIN_GPS_RX, PIN_GPS_TX, GPS_BAUD, UART_RX_BUFFER_BYTES);
+  pms.begin(Serial1, PIN_PMS_RX, PIN_PMS_TX, PMS_BAUD, UART_RX_BUFFER_BYTES);
   uint32_t now = millis();
   mq135.begin(PIN_MQ135_ADC, now);
+  ble.begin(BLE_DEVICE_NAME);
   uplink.begin();
 
   scheduler.add(sampleMq135, MQ135_SAMPLE_INTERVAL_MS, now);
@@ -195,6 +207,7 @@ void loop() {
     pm10Avg.add(r.pm10_atm);
   }
   gps.poll();
+  ble.service();
 
   uint32_t now = millis();
   pollConsole(now);

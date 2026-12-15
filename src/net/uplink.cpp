@@ -1,10 +1,13 @@
 #include "uplink.h"
 
+#include "config.h"
+
+#if AQ_ENABLE_WIFI
+
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
-#include "config.h"
 #include "packet_buffer.h"
 
 namespace {
@@ -111,3 +114,17 @@ void Uplink::service(uint32_t nowMs) {
     backoffUntilMs_ = nowMs + kServerBackoffMs;
   }
 }
+
+#else  // !AQ_ENABLE_WIFI: Bluetooth/USB only, no Wi-Fi code in the image
+
+void Uplink::begin() {
+  Serial.println(F("[uplink] Wi-Fi off (no secrets.h); data goes out over Bluetooth and USB"));
+}
+void Uplink::service(uint32_t) {}
+void Uplink::enqueue(const char*) {}
+bool Uplink::wifiConnected() const { return false; }
+size_t Uplink::queued() const { return 0; }
+uint32_t Uplink::dropped() const { return 0; }
+const char* Uplink::label() const { return "OFF"; }
+
+#endif  // AQ_ENABLE_WIFI
