@@ -1,0 +1,13 @@
+[project]
+name = "airtrace32-dashboard"
+version = "0.2.0"
+description = "AirTrace 32 air quality ingestion API and heatmap dashboard"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.110",
+    "gspread>=6.1",
+]
+
+[tool.vercel]
+# Vercel loads the FastAPI `app` from index.py, which re-exports server/app.py.
+entrypoint = "index:app"

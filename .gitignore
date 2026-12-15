@@ -1,4 +1,16 @@
+# Firmware (PlatformIO)
 .pio/
 .vscode/
 include/secrets.h
+arduino/AirTrace32/secrets.h
 *.o
+
+# Dashboard (Python)
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.db
+*.db-wal
+*.db-shm
+.vercel/
