@@ -14,3 +14,8 @@ __pycache__/
 *.db-wal
 *.db-shm
 .vercel/
+
+# Local secrets (paste keys here, never commit)
+.env
+.env.*
+!.env.example

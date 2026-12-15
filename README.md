@@ -1,6 +1,6 @@
 # AirTrace 32
 
-Portable ESP32 air quality node for street-level pollution heatmaps of Bengaluru hotspots (SDG 9 community project). It measures a gas index (MQ-135), optionally PM1.0, PM2.5 and PM10 (PMS5003), and geo-tags every reading with GPS (NEO-6M). Readings show on a 0.96" OLED and go to the dashboard as JSON.
+Portable ESP32 air quality node for street-level pollution heatmaps of Bengaluru hotspots (SDG 9 community project). It measures a gas index (MQ-135), optionally PM1.0, PM2.5 and PM10 (PMS5003), and geo-tags every reading with GPS (NEO-6M). Readings show on an I2C character LCD (16x2 by default, 20x4 works too) and go to the dashboard as JSON.
 
 ```
 ESP32 node ──Bluetooth LE──► dashboard page in Chrome on the laptop ──► API ──► Google Sheet
@@ -14,10 +14,10 @@ ESP32 node ──Bluetooth LE──► dashboard page in Chrome on the laptop �
 ## Quick start with the Arduino IDE
 
 1. Install the board package: *Tools → Board → Boards Manager*, search **esp32** (by Espressif), install 3.x.
-2. Install libraries (*Tools → Manage Libraries*): **NimBLE-Arduino** (h2zero, 2.x), **Adafruit SSD1306**, **Adafruit GFX Library** (accept Adafruit BusIO), **TinyGPSPlus** (Mikal Hart). The DHT libraries are no longer needed.
+2. Install libraries (*Tools → Manage Libraries*): **NimBLE-Arduino** (h2zero, 2.x), **LiquidCrystal I2C** (Frank de Brabander), **TinyGPSPlus** (Mikal Hart). The DHT and Adafruit SSD1306/GFX libraries are no longer needed.
 3. The sketch is ready in [`arduino/AirTrace32/`](arduino/AirTrace32/). Open `arduino/AirTrace32/AirTrace32.ino`. (It is generated from `src/`, `include/` and `lib/`; after changing those, run `python tools/make_arduino_sketch.py`.)
 4. *Tools → Board*: **ESP32 Dev Module**. *Port*: `/dev/ttyUSB0`. Leave *Partition Scheme* on the default. Upload.
-5. Serial Monitor at 115200: a JSON packet prints every 10 s, and `[ble] advertising as "AirTrace-32"` shows Bluetooth is up. The OLED shows `BT waiting` until the laptop connects.
+5. Serial Monitor at 115200: a JSON packet prints every 10 s, and `[ble] advertising as "AirTrace-32"` shows Bluetooth is up. The LCD shows `BT --` on its status screen until the laptop connects.
 
 Optional Wi-Fi uploads: copy `include/secrets.example.h` to `arduino/AirTrace32/secrets.h` (or `include/secrets.h` and re-run the script), fill it in, and set *Partition Scheme* to **Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)**, because Wi-Fi and Bluetooth together are about 1.35 MB.
 
@@ -48,7 +48,7 @@ These are the pins verified on the bench on 15 Dec 2026. There is no temperature
 |---|---|---|---|
 | NEO-6M GPS | GPS TX → RX2 / GPS RX ← TX2 | GPIO16 / GPIO17 | 5 V (VIN; breakout has its own regulator) |
 | MQ-135 | AO → 10 kΩ → GPIO34, GPIO34 → 10 kΩ → GND | GPIO34 (ADC1) | 5 V (VIN) |
-| SSD1306 OLED (0x3C) | SDA / SCL | GPIO21 / GPIO22 | 3.3 V |
+| I2C character LCD, PCF8574 backpack (0x27 or 0x3F) | SDA / SCL | GPIO21 / GPIO22 | 5 V (VIN), **not** 3V3 |
 | PMS5003 (optional) | PMS TX → RX1 / PMS RX ← TX1 | GPIO26 / GPIO25 | 5 V |
 
 Without a PMS5003 the PM values are sent as `null` and the dashboard maps the MQ-135 reading instead (pick "MQ-135 gas" in the Pollutant list).
@@ -57,6 +57,8 @@ All pins and the divider values are set in [`include/config.h`](include/config.h
 
 - **MQ-135 load resistor:** read the small SMD resistor next to the sensor on your module. `102` = 1 kΩ, `103` = 10 kΩ. Set `MQ135_LOAD_KOHM` to match. The firmware already accounts for the divider sitting in parallel with it.
 - **5 V rail:** measure it once with a multimeter and put the value in `MQ135_SUPPLY_V`. Boost modules often give 5.1 to 5.2 V.
+- **LCD shows only the backlight:** check VCC goes to VIN (5 V). On 3V3 the backlight glows but the characters can't show. Then turn the blue contrast potentiometer on the back with a small screwdriver until the character boxes appear, and back off until the text is clear. The SDA and SCL order on the backpack header varies between modules, so read the labels. Boot prints `[lcd] found at 0x27` (or `0x3F`); for a 20x4 module set `LCD_COLS 20` and `LCD_ROWS 4`.
+- **LCD pull-ups:** most backpacks pull SDA/SCL up to their own 5 V supply, and ESP32 pins are 3.3 V. It usually works, but the safe fix is to remove the backpack's two 4.7 kΩ pull-up resistors (the ESP32's internal pull-ups and short wires are enough at 100 kHz) or add an I2C level shifter.
 - Use a WROOM board, not WROVER (GPIO16/17 are taken by PSRAM there). ESP32-C6 and S3 boards need a different pin map.
 
 ## Telemetry JSON
@@ -89,7 +91,7 @@ loop() ── drain PMS5003 UART ─► frame parser ─► 10-sample moving ave
        ├─ drain GPS UART ─────► TinyGPSPlus (fix, UTC time) ──────────────┤
        ├─ Bluetooth: send queued notification pieces                       │
        └─ scheduler ── every 1 s   MQ-135 sample (after warm-up) ─► Rs avg ┤
-                    ├─ every 1 s   OLED refresh                           │
+                    ├─ every 1 s   LCD refresh                            │
                     ├─ every 10 s  build JSON ◄───────────────────────────┘
                     │              → print to Serial, publish over Bluetooth,
                     │                push into the Wi-Fi RAM queue (if Wi-Fi is on)
@@ -105,16 +107,16 @@ loop() ── drain PMS5003 UART ─► frame parser ─► 10-sample moving ave
 
 Type into the serial monitor:
 
-- `status` prints sensor health (PMS5003 frame and checksum counts, GPS fix and satellites, OLED, Bluetooth connection and MTU, Wi-Fi, queue size, last HTTP status).
+- `status` prints sensor health (PMS5003 frame and checksum counts, GPS fix and satellites, LCD and its address, Bluetooth connection and MTU, Wi-Fi, queue size, last HTTP status).
 - `cal` calibrates the MQ-135 in clean outdoor air, after warm-up. It sets R0 so the current reading equals 420 ppm and saves it to flash. Do this after the 24-hour burn-in in Phase 3.
 
 ## Code layout
 
 | Path | What |
 |---|---|
-| `lib/aq_core/` | Plain C++ logic with no Arduino dependency, unit tested on the PC: PMS5003 frame parser, moving average, offline packet buffer, scheduler, MQ-135 maths, JSON builder, UTC time helpers |
+| `lib/aq_core/` | Plain C++ logic with no Arduino dependency, unit tested on the PC: PMS5003 frame parser, LCD text layout, moving average, offline packet buffer, scheduler, MQ-135 maths, JSON builder, UTC time helpers |
 | `src/sensors/` | One driver per sensor: PMS5003, NEO-6M, MQ-135 |
-| `src/display/` | OLED screen |
+| `src/display/` | I2C character LCD (text layout in `lib/aq_core/lcd_layout`) |
 | `src/net/` | Bluetooth LE link (`ble_link`), optional Wi-Fi/HTTP uplink with the offline queue |
 | `src/main.cpp` | Wiring it together: scheduler jobs, payload, serial console |
 | `include/config.h` | Pins, timings, buffer sizes, calibration constants |

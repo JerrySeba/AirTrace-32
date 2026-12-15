@@ -40,7 +40,7 @@ INO = """\
 //
 // Libraries (Tools > Manage Libraries...)
 //   NimBLE-Arduino by h2zero (2.x)
-//   Adafruit SSD1306 + Adafruit GFX Library (+ Adafruit BusIO, offered with them)
+//   LiquidCrystal I2C by Frank de Brabander
 //   TinyGPSPlus by Mikal Hart
 """
 
@@ -65,7 +65,7 @@ def main() -> int:
         (OUT / "secrets.h").write_bytes(kept_secret)
     for name, path in files.items():
         text = path.read_text(encoding="utf-8")
-        # "display/oled_display.h" -> "oled_display.h" (all files sit side by side)
+        # "display/lcd_display.h" -> "lcd_display.h" (all files sit side by side)
         text = INCLUDE.sub(
             lambda m: m.group(1) + '"' + (Path(m.group(2)).name if Path(m.group(2)).name in files
                                           else m.group(2)) + '"', text)

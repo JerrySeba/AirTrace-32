@@ -1,8 +1,8 @@
 // Board pinout and tunables. Change pins here only.
 //
 // Pin map = the bench wiring verified on 15 Dec 2026: GPS on UART2 (GPIO16/17),
-// MQ-135 on GPIO34, OLED on I2C 21/22. The PMS5003 is optional and sits on
-// UART1 (GPIO26/25); with nothing connected there the PM values are sent as
+// MQ-135 on GPIO34, I2C character LCD on 21/22 (powered from VIN, 5 V). The
+// PMS5003 is optional and sits on UART1 (GPIO26/25); with nothing connected there the PM values are sent as
 // null. Board: classic ESP32-WROOM-32 DevKit ("ESP32 Dev Module"), not WROVER
 // and not C3/C6/S3 (the Bluetooth link needs the classic ESP32's BLE radio,
 // and the pins differ on the others). No temperature/humidity sensor.
@@ -65,13 +65,18 @@
 #define MQ135_WARMUP_MS 120000UL   // dossier: 60-120 s heater warm-up
 #define MQ135_ADC_OVERSAMPLE 16
 
-// ----- SSD1306 OLED, I2C 400 kHz --------------------------------------------
+// ----- I2C character LCD (HD44780 + PCF8574 backpack) -----------------------
+// Replaced the 0.96" SSD1306 OLED (0x3C). Power the LCD from VIN (5 V): on 3V3
+// the backlight lights but no characters show. Set contrast with the blue
+// potentiometer on the backpack.
 #define PIN_I2C_SDA 21
 #define PIN_I2C_SCL 22
-#define I2C_FREQ_HZ 400000
-#define OLED_I2C_ADDR 0x3C
-#define OLED_WIDTH 128
-#define OLED_HEIGHT 64
+#define I2C_FREQ_HZ 100000         // the PCF8574 is rated for 100 kHz
+#define LCD_I2C_ADDR 0x27          // PCF8574T backpack (most common)
+#define LCD_I2C_ADDR_ALT 0x3F      // PCF8574AT backpack; tried if 0x27 is silent
+#define LCD_COLS 16                // 16x2 module; use 20 and 4 for a 20x4
+#define LCD_ROWS 2
+#define LCD_PAGE_MS 3000UL         // 2-row screens alternate readings / status
 
 // ----- Bluetooth (BLE) link to the laptop -------------------------------------
 // Name shown in Chrome's Bluetooth chooser. Keep it under 29 characters.

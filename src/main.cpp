@@ -17,7 +17,7 @@
 #include <time.h>
 
 #include "config.h"
-#include "display/oled_display.h"
+#include "display/lcd_display.h"
 #include "moving_average.h"
 #include "net/ble_link.h"
 #include "net/uplink.h"
@@ -32,7 +32,7 @@ namespace {
 Pms5003Sensor pms;
 GpsSensor gps;
 Mq135Sensor mq135;
-OledDisplay display;
+LcdDisplay display;
 Uplink uplink;
 BleLink ble;
 aq::Scheduler scheduler;
@@ -140,8 +140,12 @@ void printStatus(uint32_t now) {
   Serial.printf("  Bluetooth \"%s\" %s, MTU %u, packets sent %lu\n", BLE_DEVICE_NAME,
                 ble.connected() ? "connected" : "advertising (not connected)",
                 static_cast<unsigned>(ble.mtu()), static_cast<unsigned long>(ble.sent()));
-  Serial.printf("  OLED %s, free heap %u\n", display.present() ? "ok" : "NOT FOUND",
-                static_cast<unsigned>(ESP.getFreeHeap()));
+  if (display.present()) {
+    Serial.printf("  LCD ok at 0x%02X, free heap %u\n", display.address(),
+                  static_cast<unsigned>(ESP.getFreeHeap()));
+  } else {
+    Serial.printf("  LCD NOT FOUND, free heap %u\n", static_cast<unsigned>(ESP.getFreeHeap()));
+  }
 }
 
 void handleCommand(const char* cmd, uint32_t now) {
@@ -181,7 +185,12 @@ void setup() {
   Serial.println(F("AirTrace 32 node " AQ_DEVICE_ID " booting"));
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, I2C_FREQ_HZ);
-  if (!display.begin(OLED_I2C_ADDR)) Serial.println(F("[oled] not found at 0x3C, continuing"));
+  static const uint8_t kLcdAddrs[] = {LCD_I2C_ADDR, LCD_I2C_ADDR_ALT};
+  if (display.begin(kLcdAddrs, sizeof kLcdAddrs, LCD_COLS, LCD_ROWS)) {
+    Serial.printf("[lcd] found at 0x%02X\n", display.address());
+  } else {
+    Serial.println(F("[lcd] not found at 0x27 or 0x3F (check VIN 5 V, SDA/SCL), continuing"));
+  }
 
   gps.begin(Serial2, PIN_GPS_RX, PIN_GPS_TX, GPS_BAUD, UART_RX_BUFFER_BYTES);
   pms.begin(Serial1, PIN_PMS_RX, PIN_PMS_TX, PMS_BAUD, UART_RX_BUFFER_BYTES);

@@ -13,5 +13,5 @@
 //
 // Libraries (Tools > Manage Libraries...)
 //   NimBLE-Arduino by h2zero (2.x)
-//   Adafruit SSD1306 + Adafruit GFX Library (+ Adafruit BusIO, offered with them)
+//   LiquidCrystal I2C by Frank de Brabander
 //   TinyGPSPlus by Mikal Hart

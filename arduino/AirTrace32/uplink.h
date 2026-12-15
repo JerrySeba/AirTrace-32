@@ -24,7 +24,7 @@ class Uplink {
   uint32_t sent() const { return sent_; }
   int lastHttpStatus() const { return lastHttpStatus_; }
 
-  // Short label for the OLED: "OK", "--" (connecting), "OFF" (serial-only).
+  // Short label for the LCD: "OK", "--" (connecting), "OFF" (serial-only).
   const char* label() const;
 
  private:
