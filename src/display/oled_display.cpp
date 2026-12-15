@@ -59,12 +59,6 @@ void OledDisplay::render(const DisplayState& s) {
     oled_.print(F(" ppm"));
   }
 
-  oled_.setCursor(0, 40);
-  printValue(oled_, s.tempC, 1);
-  oled_.print(F("C  "));
-  printValue(oled_, s.humidityPct, 0);
-  oled_.print(F("%RH"));
-
   oled_.setCursor(0, 54);
   oled_.print(F("GPS "));
   if (s.gpsFix) {

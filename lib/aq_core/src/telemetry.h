@@ -22,8 +22,6 @@ struct Telemetry {
   float pm2_5;
   float pm10;
   float mq135Ppm;
-  float tempC;
-  float humidityPct;
   bool mq135WarmedUp;
   uint16_t sampleWindow;
   uint32_t uptimeMs;  // extra field, lets the backend order packets with no clock

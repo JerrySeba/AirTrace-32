@@ -1,6 +1,6 @@
 # AirTrace 32
 
-Firmware for a portable ESP32 air quality node that measures PM1.0, PM2.5 and PM10 (PMS5003), a gas index (MQ-135), temperature and humidity (DHT22), and geo-tags every reading with GPS (NEO-6M). Readings show on a 0.96" OLED and are sent as JSON to a dashboard for street-level pollution heatmaps of Bengaluru hotspots.
+Firmware for a portable ESP32 air quality node that measures PM1.0, PM2.5 and PM10 (PMS5003), a gas index (MQ-135), and geo-tags every reading with GPS (NEO-6M). Readings show on a 0.96" OLED and are sent as JSON to a dashboard for street-level pollution heatmaps of Bengaluru hotspots.
 
 This is **Phase 1 (firmware scaffolding)** of the project roadmap. The dashboard (Phase 2) consumes the JSON described below.
 
@@ -21,7 +21,6 @@ This follows the corrected wiring plan v2, which replaces the pin table in secti
 | PMS5003 | TX → RX2 / RX ← TX2 | GPIO16 / GPIO17 | 5 V |
 | NEO-6M GPS | TX → RX1 / RX ← TX1 | GPIO26 / GPIO25 | 5 V (breakout has its own regulator) |
 | MQ-135 | AO → 10 kΩ → GPIO34, GPIO34 → 10 kΩ → GND | GPIO34 (ADC1) | 5 V |
-| DHT22 | DATA | GPIO27 | 3.3 V |
 | SSD1306 OLED | SDA / SCL | GPIO21 / GPIO22 | 3.3 V |
 
 All pins and the divider values are set in [`include/config.h`](include/config.h). Before the first real readings:
@@ -41,7 +40,7 @@ Matches the schema in the project dossier (section 5), posted with `Content-Type
   "location": { "lat": 12.917700, "lng": 77.623800, "gps_fix": true },
   "sensors": {
     "pm1_0_ugm3": 78.0, "pm2_5_ugm3": 115.0, "pm10_ugm3": 164.0,
-    "mq135_ppm": 412.5, "temp_c": 24.6, "humidity_pct": 62.1
+    "mq135_ppm": 412.5
   },
   "status": { "mq135_warmed_up": true, "sample_window": 10, "uptime_ms": 123456 }
 }
@@ -59,7 +58,6 @@ Differences from the dossier example that the dashboard should handle:
 loop() ── drain PMS5003 UART ─► frame parser ─► 10-sample moving average ─┐
        ├─ drain GPS UART ─────► TinyGPSPlus (fix, UTC time) ──────────────┤
        └─ scheduler ── every 1 s   MQ-135 sample (after warm-up) ─► Rs avg ┤
-                    ├─ every 2.5 s DHT22 read (temp/RH for MQ-135 drift)  │
                     ├─ every 1 s   OLED refresh                           │
                     ├─ every 10 s  build JSON ◄───────────────────────────┘
                     │              → print to Serial, push into RAM queue
@@ -69,13 +67,13 @@ loop() ── drain PMS5003 UART ─► frame parser ─► 10-sample moving ave
 - **No `delay()` anywhere.** A cooperative scheduler runs periodic jobs from `millis()`, so the sensor UARTs are drained on every pass.
 - **Offline buffering:** every packet goes into a RAM ring buffer (90 packets, about 15 minutes) and is sent oldest-first. If Wi-Fi drops on a field walk, packets wait there. When the buffer is full the oldest are overwritten.
 - **Clock:** set from GPS time, or from NTP when Wi-Fi is up.
-- **MQ-135:** readings start after a 120 s warm-up. Rs is corrected for temperature and humidity using the DHT22, averaged, then converted to a CO2-equivalent ppm. This is an indicative gas index; the MQ-135 can't tell CO, NOx, NH3 and benzene apart.
+- **MQ-135:** readings start after a 120 s warm-up. Rs is averaged, then converted to a CO2-equivalent ppm. There is no temperature or humidity sensor, so the reading drifts with the weather (roughly 20 % between a mild morning and a hot, humid afternoon); running `cal` in the same kind of weather you measure in absorbs most of that. This is an indicative gas index; the MQ-135 can't tell CO, NOx, NH3 and benzene apart.
 
 ## Serial commands
 
 Type into the serial monitor:
 
-- `status` prints sensor health (PMS5003 frame and checksum counts, GPS fix and satellites, DHT22, OLED, Wi-Fi, queue size, last HTTP status).
+- `status` prints sensor health (PMS5003 frame and checksum counts, GPS fix and satellites, OLED, Wi-Fi, queue size, last HTTP status).
 - `cal` calibrates the MQ-135 in clean outdoor air, after warm-up. It sets R0 so the current reading equals 420 ppm and saves it to flash. Do this after the 24-hour burn-in in Phase 3.
 
 ## Code layout
@@ -83,7 +81,7 @@ Type into the serial monitor:
 | Path | What |
 |---|---|
 | `lib/aq_core/` | Plain C++ logic with no Arduino dependency, unit tested on the PC: PMS5003 frame parser, moving average, offline packet buffer, scheduler, MQ-135 maths, JSON builder, UTC time helpers |
-| `src/sensors/` | One driver per sensor: PMS5003, NEO-6M, MQ-135, DHT22 |
+| `src/sensors/` | One driver per sensor: PMS5003, NEO-6M, MQ-135 |
 | `src/display/` | OLED screen |
 | `src/net/` | Wi-Fi and HTTP uplink with the offline queue |
 | `src/main.cpp` | Wiring it together: scheduler jobs, payload, serial console |

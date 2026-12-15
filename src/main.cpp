@@ -17,7 +17,6 @@
 #include "moving_average.h"
 #include "net/uplink.h"
 #include "scheduler.h"
-#include "sensors/dht_sensor.h"
 #include "sensors/gps_sensor.h"
 #include "sensors/mq135_sensor.h"
 #include "sensors/pms5003_sensor.h"
@@ -28,7 +27,6 @@ namespace {
 Pms5003Sensor pms;
 GpsSensor gps;
 Mq135Sensor mq135;
-DhtSensor dht(PIN_DHT);
 OledDisplay display;
 Uplink uplink;
 aq::Scheduler scheduler;
@@ -63,9 +61,7 @@ bool currentTimestamp(char* out, size_t n) {
 
 // ----- periodic jobs -----------------------------------------------------------
 
-void sampleMq135(uint32_t now) { mq135.sample(now, dht.temperatureC(), dht.humidityPct()); }
-
-void readDht(uint32_t now) { dht.read(now); }
+void sampleMq135(uint32_t now) { mq135.sample(now); }
 
 bool pmsFresh(uint32_t now) { return pms.hasData() && now - pms.lastFrameMs() < kPmsStaleMs; }
 
@@ -76,8 +72,6 @@ void refreshDisplay(uint32_t now) {
   s.pm10 = fresh ? pm10Avg.average() : NAN;
   s.gasPpm = mq135.ppm();
   s.gasWarmupRemainingMs = mq135.warmupRemainingMs(now);
-  s.tempC = dht.temperatureC();
-  s.humidityPct = dht.humidityPct();
   s.gpsFix = gps.hasFix(GPS_FIX_MAX_AGE_MS);
   s.satellites = gps.satellites();
   s.gpsReceiving = gps.receivingData();
@@ -102,8 +96,6 @@ void publish(uint32_t now) {
   t.pm2_5 = fresh ? pm25Avg.average() : NAN;
   t.pm10 = fresh ? pm10Avg.average() : NAN;
   t.mq135Ppm = mq135.ppm();
-  t.tempC = dht.temperatureC();
-  t.humidityPct = dht.humidityPct();
   t.mq135WarmedUp = mq135.warmedUp(now);
   t.sampleWindow = FILTER_WINDOW;
   t.uptimeMs = now;
@@ -129,7 +121,6 @@ void printStatus(uint32_t now) {
                 static_cast<unsigned long>(p.lengthErrors()), pmsFresh(now) ? "fresh" : "STALE");
   Serial.printf("  MQ-135 adc %.3f V, R0 %.2f kOhm, warm-up left %lus\n", mq135.lastAdcVolts(),
                 mq135.r0KOhm(), static_cast<unsigned long>(mq135.warmupRemainingMs(now) / 1000));
-  Serial.printf("  DHT22 %s\n", dht.ok() ? "ok" : "NO DATA");
   Serial.printf("  GPS %s, fix %s, sats %lu\n", gps.receivingData() ? "receiving" : "SILENT",
                 gps.hasFix(GPS_FIX_MAX_AGE_MS) ? "yes" : "no",
                 static_cast<unsigned long>(gps.satellites()));
@@ -183,12 +174,10 @@ void setup() {
 
   pms.begin(Serial2, PIN_PMS_RX, PIN_PMS_TX, PMS_BAUD, UART_RX_BUFFER_BYTES);
   gps.begin(Serial1, PIN_GPS_RX, PIN_GPS_TX, GPS_BAUD, UART_RX_BUFFER_BYTES);
-  dht.begin();
   uint32_t now = millis();
   mq135.begin(PIN_MQ135_ADC, now);
   uplink.begin();
 
-  scheduler.add(readDht, DHT_INTERVAL_MS, now);
   scheduler.add(sampleMq135, MQ135_SAMPLE_INTERVAL_MS, now);
   scheduler.add(syncClockFromGps, 5000UL, now);
   scheduler.add(refreshDisplay, DISPLAY_INTERVAL_MS, now);

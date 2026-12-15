@@ -97,10 +97,6 @@ int buildTelemetryJson(const Telemetry& t, char* out, size_t outSize) {
   w.number(t.pm10, 1);
   w.raw(",\"mq135_ppm\":");
   w.number(t.mq135Ppm, 1);
-  w.raw(",\"temp_c\":");
-  w.number(t.tempC, 1);
-  w.raw(",\"humidity_pct\":");
-  w.number(t.humidityPct, 1);
 
   w.raw("},\"status\":{\"mq135_warmed_up\":");
   w.boolean(t.mq135WarmedUp);

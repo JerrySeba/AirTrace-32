@@ -1,5 +1,5 @@
-// MQ-135 gas sensor on ADC1 through a 10k/20k divider, with heater warm-up
-// gating, DHT22 drift compensation and a 10-sample moving average on Rs.
+// MQ-135 gas sensor on ADC1 through a 10k/10k divider, with heater warm-up
+// gating and a 10-sample moving average on Rs.
 #pragma once
 
 #include <Arduino.h>
@@ -16,8 +16,8 @@ class Mq135Sensor {
   uint32_t warmupRemainingMs(uint32_t nowMs) const;
 
   // Take one oversampled ADC reading. Samples taken before warm-up are
-  // discarded. Pass NaN for temp/humidity if the DHT22 read failed.
-  void sample(uint32_t nowMs, float tempC, float humidityPct);
+  // discarded.
+  void sample(uint32_t nowMs);
 
   // Filtered CO2-equivalent ppm, NaN until warmed up and sampled.
   float ppm() const;
@@ -35,5 +35,5 @@ class Mq135Sensor {
   float lastAdcVolts_ = NAN;
   aq::Mq135Config cfg_ = {MQ135_SUPPLY_V, MQ135_LOAD_KOHM, MQ135_DIVIDER_TOP_KOHM,
                           MQ135_DIVIDER_BOTTOM_KOHM};
-  aq::MovingAverage<FILTER_WINDOW> rsAvg_;  // corrected Rs, kOhm
+  aq::MovingAverage<FILTER_WINDOW> rsAvg_;  // Rs, kOhm
 };

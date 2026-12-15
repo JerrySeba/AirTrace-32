@@ -51,9 +51,6 @@
 #define MQ135_WARMUP_MS 120000UL   // dossier: 60-120 s heater warm-up
 #define MQ135_ADC_OVERSAMPLE 16
 
-// ----- DHT22 -----------------------------------------------------------------
-#define PIN_DHT 27
-
 // ----- SSD1306 OLED, I2C 400 kHz --------------------------------------------
 #define PIN_I2C_SDA 21
 #define PIN_I2C_SCL 22
@@ -65,7 +62,6 @@
 // ----- Timing (all non-blocking, see lib/aq_core/src/scheduler.h) -----------
 #define FILTER_WINDOW 10                 // dossier: 10-sample moving average
 #define MQ135_SAMPLE_INTERVAL_MS 1000UL
-#define DHT_INTERVAL_MS 2500UL           // DHT22 needs >= 2 s between reads
 #define DISPLAY_INTERVAL_MS 1000UL
 #define PUBLISH_INTERVAL_MS 10000UL      // one telemetry packet every 10 s
 #define UPLINK_INTERVAL_MS 1000UL        // send at most one queued packet per tick

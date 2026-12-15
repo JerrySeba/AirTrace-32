@@ -18,8 +18,6 @@ aq::Telemetry sample() {
   t.pm2_5 = 115;
   t.pm10 = 164;
   t.mq135Ppm = 412.5f;
-  t.tempC = 24.6f;
-  t.humidityPct = 62.1f;
   t.mq135WarmedUp = true;
   t.sampleWindow = 10;
   t.uptimeMs = 123456;
@@ -39,7 +37,7 @@ void test_matches_dossier_schema() {
       "{\"device_id\":\"ece_aqi_node_01\",\"timestamp_utc\":\"2026-12-12T07:15:00Z\","
       "\"location\":{\"lat\":12.917700,\"lng\":77.623800,\"gps_fix\":true},"
       "\"sensors\":{\"pm1_0_ugm3\":78.0,\"pm2_5_ugm3\":115.0,\"pm10_ugm3\":164.0,"
-      "\"mq135_ppm\":412.5,\"temp_c\":24.6,\"humidity_pct\":62.1},"
+      "\"mq135_ppm\":412.5},"
       "\"status\":{\"mq135_warmed_up\":true,\"sample_window\":10,\"uptime_ms\":123456}}";
   TEST_ASSERT_EQUAL_STRING(expected, out);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(strlen(expected)), n);
@@ -51,13 +49,11 @@ void test_missing_values_are_null() {
   t.timestampUtc = NULL;
   t.gpsFix = false;
   t.mq135Ppm = NAN;
-  t.tempC = NAN;
-  t.humidityPct = NAN;
   t.mq135WarmedUp = false;
   TEST_ASSERT_TRUE(aq::buildTelemetryJson(t, out, sizeof out) > 0);
   TEST_ASSERT_NOT_NULL(strstr(out, "\"timestamp_utc\":null"));
   TEST_ASSERT_NOT_NULL(strstr(out, "\"lat\":null,\"lng\":null,\"gps_fix\":false"));
-  TEST_ASSERT_NOT_NULL(strstr(out, "\"mq135_ppm\":null,\"temp_c\":null,\"humidity_pct\":null"));
+  TEST_ASSERT_NOT_NULL(strstr(out, "\"mq135_ppm\":null}"));
   TEST_ASSERT_NOT_NULL(strstr(out, "\"mq135_warmed_up\":false"));
 }
 
@@ -95,8 +91,6 @@ void test_worst_case_fits_slot() {
   t.lng = -179.999999;
   t.pm1_0 = t.pm2_5 = t.pm10 = 65535;
   t.mq135Ppm = 99999.9f;
-  t.tempC = -40.0f;
-  t.humidityPct = 100.0f;
   t.sampleWindow = 65535;
   t.uptimeMs = 4294967295u;
   int n = aq::buildTelemetryJson(t, out, sizeof out);

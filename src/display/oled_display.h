@@ -9,8 +9,6 @@ struct DisplayState {
   float pm10;
   float gasPpm;
   uint32_t gasWarmupRemainingMs;  // > 0 while the MQ-135 heater warms up
-  float tempC;
-  float humidityPct;
   bool gpsFix;
   uint32_t satellites;
   bool gpsReceiving;

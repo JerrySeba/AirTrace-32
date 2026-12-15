@@ -29,7 +29,7 @@ uint32_t Mq135Sensor::warmupRemainingMs(uint32_t nowMs) const {
   return elapsed >= MQ135_WARMUP_MS ? 0 : MQ135_WARMUP_MS - elapsed;
 }
 
-void Mq135Sensor::sample(uint32_t nowMs, float tempC, float humidityPct) {
+void Mq135Sensor::sample(uint32_t nowMs) {
   if (pin_ < 0) return;
   uint32_t sumMv = 0;
   for (int i = 0; i < MQ135_ADC_OVERSAMPLE; ++i) {
@@ -39,7 +39,7 @@ void Mq135Sensor::sample(uint32_t nowMs, float tempC, float humidityPct) {
   if (!warmedUp(nowMs)) return;
 
   float rs = aq::mq135ResistanceKOhm(lastAdcVolts_, cfg_);
-  rsAvg_.add(aq::mq135CorrectedResistanceKOhm(rs, tempC, humidityPct));
+  if (isfinite(rs)) rsAvg_.add(rs);
 }
 
 float Mq135Sensor::ppm() const { return aq::mq135Ppm(rsAvg_.average(), r0_); }
