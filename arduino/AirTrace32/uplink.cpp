@@ -41,11 +41,6 @@ bool Uplink::wifiConnected() const { return wifiStarted_ && WiFi.status() == WL_
 size_t Uplink::queued() const { return gQueue.size(); }
 uint32_t Uplink::dropped() const { return gQueue.dropped(); }
 
-const char* Uplink::label() const {
-  if (!enabled_) return "OFF";
-  return wifiConnected() ? "OK" : "--";
-}
-
 void Uplink::enqueue(const char* json) {
   if (!enabled_) return;
   if (!gQueue.push(json)) {
@@ -125,6 +120,5 @@ void Uplink::enqueue(const char*) {}
 bool Uplink::wifiConnected() const { return false; }
 size_t Uplink::queued() const { return 0; }
 uint32_t Uplink::dropped() const { return 0; }
-const char* Uplink::label() const { return "OFF"; }
 
 #endif  // AQ_ENABLE_WIFI

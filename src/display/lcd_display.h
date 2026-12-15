@@ -1,4 +1,5 @@
-// I2C character LCD (HD44780 + PCF8574 backpack, 16x2 or 20x4) status screen.
+// I2C character LCD (HD44780 + PCF8574 backpack, 16x2 or 20x4) status screen:
+// MQ-135 gas reading, GPS and Bluetooth (layout in lib/aq_core/lcd_layout.h).
 //
 // Wiring: VCC to VIN (5 V), not 3V3. On 3.3 V the backlight lights but the
 // characters have too little voltage to show. If the backlight is on and the
@@ -30,6 +31,5 @@ class LcdDisplay {
   uint8_t addr_ = 0;
   uint8_t cols_ = 16;
   uint8_t rows_ = 2;
-  uint32_t frames_ = 0;
   aq::LcdLines shown_ = {};  // what is on the glass now, to skip unchanged rows
 };

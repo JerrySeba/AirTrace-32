@@ -72,18 +72,13 @@ void sampleMq135(uint32_t now) { mq135.sample(now); }
 bool pmsFresh(uint32_t now) { return pms.hasData() && now - pms.lastFrameMs() < kPmsStaleMs; }
 
 void refreshDisplay(uint32_t now) {
-  bool fresh = pmsFresh(now);
   DisplayState s;
-  s.pm2_5 = fresh ? pm25Avg.average() : NAN;
-  s.pm10 = fresh ? pm10Avg.average() : NAN;
   s.gasPpm = mq135.ppm();
   s.gasWarmupRemainingMs = mq135.warmupRemainingMs(now);
   s.gpsFix = gps.hasFix(GPS_FIX_MAX_AGE_MS);
   s.satellites = gps.satellites();
   s.gpsReceiving = gps.receivingData();
-  s.wifiLabel = uplink.label();
   s.bleConnected = ble.connected();
-  s.queued = uplink.queued();
   display.render(s);
 }
 

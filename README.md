@@ -17,7 +17,7 @@ ESP32 node ──Bluetooth LE──► dashboard page in Chrome on the laptop �
 2. Install libraries (*Tools → Manage Libraries*): **NimBLE-Arduino** (h2zero, 2.x), **LiquidCrystal I2C** (Frank de Brabander), **TinyGPSPlus** (Mikal Hart). The DHT and Adafruit SSD1306/GFX libraries are no longer needed.
 3. The sketch is ready in [`arduino/AirTrace32/`](arduino/AirTrace32/). Open `arduino/AirTrace32/AirTrace32.ino`. (It is generated from `src/`, `include/` and `lib/`; after changing those, run `python tools/make_arduino_sketch.py`.)
 4. *Tools → Board*: **ESP32 Dev Module**. *Port*: `/dev/ttyUSB0`. Leave *Partition Scheme* on the default. Upload.
-5. Serial Monitor at 115200: a JSON packet prints every 10 s, and `[ble] advertising as "AirTrace-32"` shows Bluetooth is up. The LCD shows `BT --` on its status screen until the laptop connects.
+5. Serial Monitor at 115200: a JSON packet prints every 10 s, and `[ble] advertising as "AirTrace-32"` shows Bluetooth is up. The LCD shows the gas reading on the top row and `GPS … BT --` on the second until the laptop connects (`BT ok`).
 
 Optional Wi-Fi uploads: copy `include/secrets.example.h` to `arduino/AirTrace32/secrets.h` (or `include/secrets.h` and re-run the script), fill it in, and set *Partition Scheme* to **Minimal SPIFFS (1.9MB APP with OTA/190KB SPIFFS)**, because Wi-Fi and Bluetooth together are about 1.35 MB.
 

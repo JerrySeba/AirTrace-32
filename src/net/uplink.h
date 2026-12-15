@@ -24,9 +24,6 @@ class Uplink {
   uint32_t sent() const { return sent_; }
   int lastHttpStatus() const { return lastHttpStatus_; }
 
-  // Short label for the LCD: "OK", "--" (connecting), "OFF" (serial-only).
-  const char* label() const;
-
  private:
   void manageWifi(uint32_t nowMs);
   bool post(const char* json);

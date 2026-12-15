@@ -3,8 +3,6 @@
 #include <Wire.h>
 #include <string.h>
 
-#include "config.h"
-
 LcdDisplay::~LcdDisplay() { delete lcd_; }
 
 bool LcdDisplay::begin(const uint8_t* addrs, size_t count, uint8_t cols, uint8_t rows) {
@@ -37,13 +35,8 @@ bool LcdDisplay::begin(const uint8_t* addrs, size_t count, uint8_t cols, uint8_t
 void LcdDisplay::render(const DisplayState& s) {
   if (lcd_ == nullptr) return;
 
-  // On a 2-row screen the readings and the status take turns.
-  uint32_t perPage = LCD_PAGE_MS / DISPLAY_INTERVAL_MS;
-  if (perPage == 0) perPage = 1;
-  uint8_t page = static_cast<uint8_t>((frames_++ / perPage) % aq::lcdPageCount(rows_));
-
   aq::LcdLines lines;
-  aq::layoutLcd(s, cols_, rows_, page, lines);
+  aq::layoutLcd(s, cols_, rows_, lines);
   // Rewrite only rows that changed: no clear(), so no flicker, and less I2C
   // traffic (each character is several slow PCF8574 writes).
   for (uint8_t r = 0; r < rows_; ++r) {

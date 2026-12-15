@@ -76,7 +76,6 @@
 #define LCD_I2C_ADDR_ALT 0x3F      // PCF8574AT backpack; tried if 0x27 is silent
 #define LCD_COLS 16                // 16x2 module; use 20 and 4 for a 20x4
 #define LCD_ROWS 2
-#define LCD_PAGE_MS 3000UL         // 2-row screens alternate readings / status
 
 // ----- Bluetooth (BLE) link to the laptop -------------------------------------
 // Name shown in Chrome's Bluetooth chooser. Keep it under 29 characters.
