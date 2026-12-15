@@ -209,10 +209,27 @@ app = FastAPI(
 )
 
 
+CONFIG_VARS = ("GOOGLE_SHEET_ID", "GOOGLE_SERVICE_ACCOUNT_JSON", "AIRTRACE_API_KEY")
+
+
+def config_seen() -> dict:
+    """Which settings this deployment can see (never their values)."""
+    return {name: bool(os.environ.get(name)) for name in CONFIG_VARS}
+
+
 @app.exception_handler(StorageSetupError)
 def storage_setup_error(_request, exc: StorageSetupError) -> JSONResponse:
     log.error("Storage setup: %s", exc)
-    return JSONResponse(status_code=503, content={"detail": str(exc)})
+    return JSONResponse(status_code=503, content={"detail": str(exc), "settings_found": config_seen()})
+
+
+@app.exception_handler(Exception)
+def unexpected_error(_request, exc: Exception) -> JSONResponse:
+    # Shows the error in the browser instead of a bare "Internal Server Error";
+    # the full traceback is in Vercel's Logs tab.
+    log.exception("Unhandled error")
+    return JSONResponse(status_code=500, content={
+        "detail": f"{type(exc).__name__}: {exc}", "settings_found": config_seen()})
 
 
 @app.post("/api/readings", status_code=201)

@@ -217,3 +217,40 @@ def test_sheets_reads_by_header_and_refuses_old_layout():
     # Writing into a tab with a different layout is refused with a clear fix.
     with pytest.raises(StorageSetupError, match="GOOGLE_SHEET_TAB"):
         store.insert([{**row, "timestamp_utc": "2026-12-12T08:00:00Z"}])
+
+
+def test_setup_errors_are_readable_json(monkeypatch):
+    """On Vercel, missing or broken Google settings give a JSON reason, never a bare 500."""
+    import server.app as app_module
+    for var in ("GOOGLE_SHEET_ID", "GOOGLE_SERVICE_ACCOUNT_JSON", "AIRTRACE_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("VERCEL", "1")
+    importlib.reload(app_module)
+    c = TestClient(app_module.app)
+    r = c.get("/api/health")
+    assert r.status_code == 503 and "GOOGLE_SHEET_ID is not set" in r.json()["detail"]
+    assert r.json()["settings_found"]["GOOGLE_SHEET_ID"] is False
+    assert c.get("/").status_code == 200  # the page itself still loads
+
+    monkeypatch.setenv("GOOGLE_SHEET_ID", "abc")
+    monkeypatch.setenv("GOOGLE_SERVICE_ACCOUNT_JSON", '{"type": "authorized_user"}')
+    importlib.reload(app_module)
+    r = TestClient(app_module.app).get("/api/health")
+    assert r.status_code == 503 and "service account key" in r.json()["detail"]
+    assert r.json()["settings_found"] == {
+        "GOOGLE_SHEET_ID": True, "GOOGLE_SERVICE_ACCOUNT_JSON": True, "AIRTRACE_API_KEY": False}
+
+
+def test_unexpected_errors_are_json(monkeypatch):
+    import server.app as app_module
+    importlib.reload(app_module)
+
+    class Broken:
+        kind = "broken"
+
+        def count(self):
+            raise OSError("disk on fire")
+
+    app_module._store = Broken()
+    r = TestClient(app_module.app, raise_server_exceptions=False).get("/api/health")
+    assert r.status_code == 500 and r.json()["detail"] == "OSError: disk on fire"
