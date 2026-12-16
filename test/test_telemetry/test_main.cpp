@@ -14,9 +14,6 @@ aq::Telemetry sample() {
   t.lat = 12.9177;
   t.lng = 77.6238;
   t.gpsFix = true;
-  t.pm1_0 = 78;
-  t.pm2_5 = 115;
-  t.pm10 = 164;
   t.mq135Ppm = 412.5f;
   t.mq135WarmedUp = true;
   t.sampleWindow = 10;
@@ -36,8 +33,7 @@ void test_matches_dossier_schema() {
   const char* expected =
       "{\"device_id\":\"ece_aqi_node_01\",\"timestamp_utc\":\"2026-12-12T07:15:00Z\","
       "\"location\":{\"lat\":12.917700,\"lng\":77.623800,\"gps_fix\":true},"
-      "\"sensors\":{\"pm1_0_ugm3\":78.0,\"pm2_5_ugm3\":115.0,\"pm10_ugm3\":164.0,"
-      "\"mq135_ppm\":412.5},"
+      "\"sensors\":{\"mq135_ppm\":412.5},"
       "\"status\":{\"mq135_warmed_up\":true,\"sample_window\":10,\"uptime_ms\":123456}}";
   TEST_ASSERT_EQUAL_STRING(expected, out);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(strlen(expected)), n);
@@ -89,7 +85,6 @@ void test_worst_case_fits_slot() {
   t.deviceId = "ece_aqi_node_99_long_name_x";
   t.lat = -89.999999;
   t.lng = -179.999999;
-  t.pm1_0 = t.pm2_5 = t.pm10 = 65535;
   t.mq135Ppm = 99999.9f;
   t.sampleWindow = 65535;
   t.uptimeMs = 4294967295u;

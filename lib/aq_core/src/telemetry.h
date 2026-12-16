@@ -18,9 +18,6 @@ struct Telemetry {
   double lat;
   double lng;
   bool gpsFix;
-  float pm1_0;
-  float pm2_5;
-  float pm10;
   float mq135Ppm;
   bool mq135WarmedUp;
   uint16_t sampleWindow;

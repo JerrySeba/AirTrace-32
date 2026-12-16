@@ -1,6 +1,6 @@
 # AirTrace 32
 
-Portable ESP32 air quality node for street-level pollution heatmaps of Bengaluru hotspots (SDG 9 community project). It measures a gas index (MQ-135), optionally PM1.0, PM2.5 and PM10 (PMS5003), and geo-tags every reading with GPS (NEO-6M). Readings show on an I2C character LCD (16x2 by default, 20x4 works too) and go to the dashboard as JSON.
+Portable ESP32 air quality node for street-level pollution heatmaps of Bengaluru hotspots (SDG 9 community project). It measures a gas index (MQ-135) and geo-tags every reading with GPS (NEO-6M). Readings show on an I2C character LCD (16x2 by default, 20x4 works too) and go to the dashboard as JSON.
 
 ```
 ESP32 node ──Bluetooth LE──► dashboard page in Chrome on the laptop ──► API ──► Google Sheet
@@ -49,9 +49,8 @@ These are the pins verified on the bench on 15 Dec 2026. There is no temperature
 | NEO-6M GPS | GPS TX → RX2 / GPS RX ← TX2 | GPIO16 / GPIO17 | 5 V (VIN; breakout has its own regulator) |
 | MQ-135 | AO → 10 kΩ → GPIO34, GPIO34 → 10 kΩ → GND | GPIO34 (ADC1) | 5 V (VIN) |
 | I2C character LCD, PCF8574 backpack (0x27 or 0x3F) | SDA / SCL | GPIO21 / GPIO22 | 5 V (VIN), **not** 3V3 |
-| PMS5003 (optional) | PMS TX → RX1 / PMS RX ← TX1 | GPIO26 / GPIO25 | 5 V |
 
-Without a PMS5003 the PM values are sent as `null` and the dashboard maps the MQ-135 reading instead (pick "MQ-135 gas" in the Pollutant list).
+There is no dust (PM2.5/PM10) sensor: the MQ-135 gas reading is what the dashboard maps.
 
 All pins and the divider values are set in [`include/config.h`](include/config.h). Before the first real readings:
 
@@ -70,25 +69,21 @@ Matches the schema in the project dossier (section 5). The same packet is printe
   "device_id": "ece_aqi_node_01",
   "timestamp_utc": "2026-12-12T07:15:00Z",
   "location": { "lat": 12.917700, "lng": 77.623800, "gps_fix": true },
-  "sensors": {
-    "pm1_0_ugm3": 78.0, "pm2_5_ugm3": 115.0, "pm10_ugm3": 164.0,
-    "mq135_ppm": 412.5
-  },
+  "sensors": { "mq135_ppm": 412.5 },
   "status": { "mq135_warmed_up": true, "sample_window": 10, "uptime_ms": 123456 }
 }
 ```
 
 Differences from the dossier example that the dashboard should handle:
 
-- Values that aren't available are `null`: `lat`/`lng` without a GPS fix, `mq135_ppm` during the 2-minute heater warm-up, PM values without a PMS5003, `timestamp_utc` before the clock is set by GPS or NTP. The dashboard fills in the laptop's time (and, if allowed, position) for Bluetooth/USB readings, and the arrival time for Wi-Fi ones.
+- Values that aren't available are `null`: `lat`/`lng` without a GPS fix, `mq135_ppm` during the 2-minute heater warm-up, `timestamp_utc` before the clock is set by GPS or NTP. The dashboard fills in the laptop's time (and, if allowed, position) for Bluetooth/USB readings, and the arrival time for Wi-Fi ones.
 - PM values are 10-sample averages, so they carry one decimal.
 - `status.uptime_ms` is extra. It lets the backend order packets that were recorded before the clock was set.
 
 ## How it works
 
 ```
-loop() ── drain PMS5003 UART ─► frame parser ─► 10-sample moving average ─┐
-       ├─ drain GPS UART ─────► TinyGPSPlus (fix, UTC time) ──────────────┤
+loop() ── drain GPS UART ─────► TinyGPSPlus (fix, UTC time) ──────────────┐
        ├─ Bluetooth: send queued notification pieces                       │
        └─ scheduler ── every 1 s   MQ-135 sample (after warm-up) ─► Rs avg ┤
                     ├─ every 1 s   LCD refresh                            │
@@ -98,7 +93,7 @@ loop() ── drain PMS5003 UART ─► frame parser ─► 10-sample moving ave
                     └─ every 1 s   Wi-Fi upkeep, POST oldest queued packet
 ```
 
-- **No `delay()` anywhere.** A cooperative scheduler runs periodic jobs from `millis()`, so the sensor UARTs are drained on every pass.
+- **No `delay()` anywhere.** A cooperative scheduler runs periodic jobs from `millis()`, so the GPS UART is drained on every pass.
 - **Offline buffering (Wi-Fi):** every packet goes into a RAM ring buffer (90 packets, about 15 minutes) and is sent oldest-first. If Wi-Fi drops on a field walk, packets wait there. When the buffer is full the oldest are overwritten.
 - **Clock:** set from GPS time, or from NTP when Wi-Fi is up.
 - **MQ-135:** readings start after a 120 s warm-up. Rs is averaged, then converted to a CO2-equivalent ppm. There is no temperature or humidity sensor, so the reading drifts with the weather (roughly 20 % between a mild morning and a hot, humid afternoon); running `cal` in the same kind of weather you measure in absorbs most of that. This is an indicative gas index; the MQ-135 can't tell CO, NOx, NH3 and benzene apart.
@@ -107,15 +102,15 @@ loop() ── drain PMS5003 UART ─► frame parser ─► 10-sample moving ave
 
 Type into the serial monitor:
 
-- `status` prints sensor health (PMS5003 frame and checksum counts, GPS fix and satellites, LCD and its address, Bluetooth connection and MTU, Wi-Fi, queue size, last HTTP status).
+- `status` prints sensor health (MQ-135 voltage and warm-up, GPS fix and satellites, LCD and its address, Bluetooth connection and MTU, Wi-Fi, queue size, last HTTP status).
 - `cal` calibrates the MQ-135 in clean outdoor air, after warm-up. It sets R0 so the current reading equals 420 ppm and saves it to flash. Do this after the 24-hour burn-in in Phase 3.
 
 ## Code layout
 
 | Path | What |
 |---|---|
-| `lib/aq_core/` | Plain C++ logic with no Arduino dependency, unit tested on the PC: PMS5003 frame parser, LCD text layout, moving average, offline packet buffer, scheduler, MQ-135 maths, JSON builder, UTC time helpers |
-| `src/sensors/` | One driver per sensor: PMS5003, NEO-6M, MQ-135 |
+| `lib/aq_core/` | Plain C++ logic with no Arduino dependency, unit tested on the PC: LCD text layout, moving average, offline packet buffer, scheduler, MQ-135 maths, JSON builder, UTC time helpers |
+| `src/sensors/` | One driver per sensor: NEO-6M, MQ-135 |
 | `src/display/` | I2C character LCD (text layout in `lib/aq_core/lcd_layout`) |
 | `src/net/` | Bluetooth LE link (`ble_link`), optional Wi-Fi/HTTP uplink with the offline queue |
 | `src/main.cpp` | Wiring it together: scheduler jobs, payload, serial console |

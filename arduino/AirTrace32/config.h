@@ -1,11 +1,10 @@
 // Board pinout and tunables. Change pins here only.
 //
 // Pin map = the bench wiring verified on 15 Dec 2026: GPS on UART2 (GPIO16/17),
-// MQ-135 on GPIO34, I2C character LCD on 21/22 (powered from VIN, 5 V). The
-// PMS5003 is optional and sits on UART1 (GPIO26/25); with nothing connected there the PM values are sent as
-// null. Board: classic ESP32-WROOM-32 DevKit ("ESP32 Dev Module"), not WROVER
+// MQ-135 on GPIO34, I2C character LCD on 21/22 (powered from VIN, 5 V). No
+// dust (PM) sensor and no temperature/humidity sensor. Board: classic ESP32-WROOM-32 DevKit ("ESP32 Dev Module"), not WROVER
 // and not C3/C6/S3 (the Bluetooth link needs the classic ESP32's BLE radio,
-// and the pins differ on the others). No temperature/humidity sensor.
+// and the pins differ on the others).
 #pragma once
 
 #include <stdint.h>
@@ -40,12 +39,6 @@
 #define PIN_GPS_RX 16  // ESP32 RX2 <- GPS TX
 #define PIN_GPS_TX 17  // ESP32 TX2 -> GPS RX (optional; firmware never sends)
 #define GPS_BAUD 9600
-
-// ----- PMS5003 on UART1 (9600 8N1), optional --------------------------------
-// UART1's default pins are the flash chip, so it is always remapped here.
-#define PIN_PMS_RX 26  // ESP32 RX1 <- PMS5003 TX
-#define PIN_PMS_TX 25  // ESP32 TX1 -> PMS5003 RX
-#define PMS_BAUD 9600
 
 // ----- MQ-135 analog via 10k / 10k divider on ADC1 --------------------------
 #define PIN_MQ135_ADC 34  // ADC1_CH6 (ADC2 can't be used while Wi-Fi is on)

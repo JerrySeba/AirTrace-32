@@ -9,9 +9,6 @@
 
   // label, unit, payload key, band upper bounds (null = no official bands), heat scale max
   const METRICS = {
-    pm2_5:    { label: "PM2.5", unit: "µg/m³", key: "pm2_5_ugm3", bands: [30, 60, 90, 120, 250], max: 250 },
-    pm10:     { label: "PM10",  unit: "µg/m³", key: "pm10_ugm3",  bands: [50, 100, 250, 350, 430], max: 430 },
-    pm1_0:    { label: "PM1.0", unit: "µg/m³", key: "pm1_0_ugm3", bands: null, max: 200 },
     mq135:    { label: "MQ-135", unit: "ppm",  key: "mq135_ppm",  bands: null, max: 800 },
   };
   // Blue → yellow → red ramp for metrics without official bands (matches the CSS legend).
@@ -128,7 +125,7 @@
       devices.map((d) => `<option value="${d.device_id}">${d.device_id}</option>`).join("");
     els.device.value = current;
 
-    const headline = metric;  // what the map shows, so a node without a PMS5003 still reads well
+    const headline = metric;  // what the map shows
     const hm = METRICS[headline];
     els.cards.innerHTML = "";
     for (const d of devices) {
@@ -149,9 +146,6 @@
         <div class="big">${fmt(v)} <small>${hm.label} ${hm.unit}</small></div>
         ${bi >= 0 ? `<span class="band">${NAQI_NAMES[bi]}</span>` : ""}
         <div class="grid">
-          <div>PM1.0<b>${fmt(s.pm1_0_ugm3)}</b></div>
-          <div>PM10<b>${fmt(s.pm10_ugm3)}</b></div>
-          <div>MQ-135<b>${fmt(s.mq135_ppm)}</b></div>
           <div>Readings<b>${d.reading_count}</b></div>
           <div>Via<b>${r.via || "–"}</b></div>
         </div>
@@ -172,7 +166,7 @@
   const SIGMA_M = 35;         // spatial smoothing in metres
   const MIN_SIGMA_PX = 9;     // keep blobs visible when zoomed out
   let surfaceCells = [];
-  let surfaceMetric = "pm2_5";
+  let surfaceMetric = "mq135";
 
   const ValueSurface = L.GridLayer.extend({
     createTile(coords) {

@@ -89,13 +89,7 @@ int buildTelemetryJson(const Telemetry& t, char* out, size_t outSize) {
   w.raw(",\"gps_fix\":");
   w.boolean(t.gpsFix);
 
-  w.raw("},\"sensors\":{\"pm1_0_ugm3\":");
-  w.number(t.pm1_0, 1);
-  w.raw(",\"pm2_5_ugm3\":");
-  w.number(t.pm2_5, 1);
-  w.raw(",\"pm10_ugm3\":");
-  w.number(t.pm10, 1);
-  w.raw(",\"mq135_ppm\":");
+  w.raw("},\"sensors\":{\"mq135_ppm\":");
   w.number(t.mq135Ppm, 1);
 
   w.raw("},\"status\":{\"mq135_warmed_up\":");

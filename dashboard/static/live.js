@@ -111,9 +111,6 @@
       : `${l.lat.toFixed(5)}, ${l.lng.toFixed(5)} (${l.source === "laptop" ? "laptop" : "GPS"})`;
     const warm = p.status && p.status.mq135_warmed_up === false ? " (warming up)" : "";
     els.vals.innerHTML = `
-      <div>PM2.5<b>${f(s.pm2_5_ugm3)}</b></div>
-      <div>PM10<b>${f(s.pm10_ugm3)}</b></div>
-      <div>PM1.0<b>${f(s.pm1_0_ugm3)}</b></div>
       <div>MQ-135<b>${f(s.mq135_ppm)} ppm${warm}</b></div>
       <div class="wide">Position<b>${where}</b></div>
       <div class="wide">Packets<b>${stats.received} received · ${stats.saved} saved${queue.length ? ` · ${queue.length} waiting` : ""}</b></div>`;

@@ -1,6 +1,6 @@
 // AirTrace 32 - hyper-local air quality node, Phase 1 firmware.
 //
-// loop() never blocks: it drains both sensor UARTs on every pass and lets the
+// loop() never blocks: it drains the GPS UART on every pass and lets the
 // cooperative scheduler run the periodic jobs below.
 //
 // Every 10 s a JSON packet is built and sent three ways: printed to Serial,
@@ -18,18 +18,15 @@
 
 #include "config.h"
 #include "display/lcd_display.h"
-#include "moving_average.h"
 #include "net/ble_link.h"
 #include "net/uplink.h"
 #include "scheduler.h"
 #include "sensors/gps_sensor.h"
 #include "sensors/mq135_sensor.h"
-#include "sensors/pms5003_sensor.h"
 #include "telemetry.h"
 
 namespace {
 
-Pms5003Sensor pms;
 GpsSensor gps;
 Mq135Sensor mq135;
 LcdDisplay display;
@@ -37,11 +34,6 @@ Uplink uplink;
 BleLink ble;
 aq::Scheduler scheduler;
 
-aq::MovingAverage<FILTER_WINDOW> pm1Avg;
-aq::MovingAverage<FILTER_WINDOW> pm25Avg;
-aq::MovingAverage<FILTER_WINDOW> pm10Avg;
-
-const uint32_t kPmsStaleMs = 10000;  // no frame for 10 s -> report null
 const time_t kMinValidEpoch = 1704067200;  // 2024-01-01: earlier means clock unset
 
 char packet[PACKET_SLOT_BYTES];
@@ -69,8 +61,6 @@ bool currentTimestamp(char* out, size_t n) {
 
 void sampleMq135(uint32_t now) { mq135.sample(now); }
 
-bool pmsFresh(uint32_t now) { return pms.hasData() && now - pms.lastFrameMs() < kPmsStaleMs; }
-
 void refreshDisplay(uint32_t now) {
   DisplayState s;
   s.gasPpm = mq135.ppm();
@@ -85,7 +75,6 @@ void refreshDisplay(uint32_t now) {
 void publish(uint32_t now) {
   char ts[24];
   bool haveTime = currentTimestamp(ts, sizeof ts);
-  bool fresh = pmsFresh(now);
   bool fix = gps.hasFix(GPS_FIX_MAX_AGE_MS);
 
   aq::Telemetry t;
@@ -94,9 +83,6 @@ void publish(uint32_t now) {
   t.gpsFix = fix;
   t.lat = fix ? gps.lat() : NAN;
   t.lng = fix ? gps.lng() : NAN;
-  t.pm1_0 = fresh ? pm1Avg.average() : NAN;
-  t.pm2_5 = fresh ? pm25Avg.average() : NAN;
-  t.pm10 = fresh ? pm10Avg.average() : NAN;
   t.mq135Ppm = mq135.ppm();
   t.mq135WarmedUp = mq135.warmedUp(now);
   t.sampleWindow = FILTER_WINDOW;
@@ -116,12 +102,7 @@ void serviceUplink(uint32_t now) { uplink.service(now); }
 // ----- serial console ----------------------------------------------------------
 
 void printStatus(uint32_t now) {
-  const aq::Pms5003Parser& p = pms.stats();
   Serial.printf("[status] uptime %lus\n", static_cast<unsigned long>(now / 1000));
-  Serial.printf("  PMS5003 frames ok %lu, checksum err %lu, length err %lu, last frame %s\n",
-                static_cast<unsigned long>(p.framesOk()),
-                static_cast<unsigned long>(p.checksumErrors()),
-                static_cast<unsigned long>(p.lengthErrors()), pmsFresh(now) ? "fresh" : "STALE");
   Serial.printf("  MQ-135 adc %.3f V, R0 %.2f kOhm, warm-up left %lus\n", mq135.lastAdcVolts(),
                 mq135.r0KOhm(), static_cast<unsigned long>(mq135.warmupRemainingMs(now) / 1000));
   Serial.printf("  GPS %s, fix %s, sats %lu\n", gps.receivingData() ? "receiving" : "SILENT",
@@ -188,7 +169,6 @@ void setup() {
   }
 
   gps.begin(Serial2, PIN_GPS_RX, PIN_GPS_TX, GPS_BAUD, UART_RX_BUFFER_BYTES);
-  pms.begin(Serial1, PIN_PMS_RX, PIN_PMS_TX, PMS_BAUD, UART_RX_BUFFER_BYTES);
   uint32_t now = millis();
   mq135.begin(PIN_MQ135_ADC, now);
   ble.begin(BLE_DEVICE_NAME);
@@ -204,12 +184,6 @@ void setup() {
 }
 
 void loop() {
-  if (pms.poll()) {
-    const aq::PmsReading& r = pms.latest();
-    pm1Avg.add(r.pm1_0_atm);
-    pm25Avg.add(r.pm2_5_atm);
-    pm10Avg.add(r.pm10_atm);
-  }
   gps.poll();
   ble.service();
 

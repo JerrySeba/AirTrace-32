@@ -43,10 +43,9 @@ server).
 
 ## What the page shows
 
-- **Map.** Each spot is coloured by the average of the readings taken near it,
-  using the CPCB National AQI bands for PM2.5 and PM10 (Good 0–30 up to
-  Severe >250 for PM2.5). PM1.0 and MQ-135 have no official bands and use a
-  blue-to-red scale. Readings with no position are stored but kept off the
+- **Map.** Each spot is coloured by the average MQ-135 gas reading taken near
+  it, on a blue-to-red scale (MQ-135 has no official AQI bands). The node has
+  no dust (PM) sensor. Readings with no position are stored but kept off the
   map. Bluetooth/USB readings without a GPS fix can take the laptop's position
   (`location_source = laptop`).
 - **Live from the node.** Connect over Bluetooth or USB, see the latest
@@ -75,7 +74,7 @@ Interactive docs are at http://localhost:8000/docs.
 | --- | --- | --- |
 | POST | `/api/readings` | Send one reading, or a JSON array of readings |
 | GET | `/api/readings` | Readings, newest first. Filters: `device_id`, `since`, `until`, `limit` |
-| GET | `/api/heatmap` | `[lat, lng, value]` points for one `metric` (`pm2_5`, `pm10`, `pm1_0`, `mq135`) |
+| GET | `/api/heatmap` | `[lat, lng, value]` points for one `metric` (`mq135`, the default) |
 | GET | `/api/devices` | Every device with its reading count and latest reading |
 | GET | `/api/export.csv` | CSV download. Filters: `device_id`, `since`, `until` |
 | GET | `/api/health` | Reading count and whether ThingSpeak forwarding is on |
@@ -91,10 +90,7 @@ POST the section 5 payload as `Content-Type: application/json`:
   "device_id": "ece_aqi_node_01",
   "timestamp_utc": "2026-12-12T07:15:00Z",
   "location": { "lat": 12.9177, "lng": 77.6238, "gps_fix": true },
-  "sensors": {
-    "pm1_0_ugm3": 78, "pm2_5_ugm3": 115, "pm10_ugm3": 164,
-    "mq135_ppm": 412.5
-  },
+  "sensors": { "mq135_ppm": 412.5 },
   "status": { "mq135_warmed_up": true, "sample_window": 10 }
 }
 ```
@@ -130,8 +126,9 @@ Set these as environment variables before starting uvicorn.
 | `AIRTRACE_API_KEY` | not set | If set, POSTs must send header `X-API-Key: <value>` (`fake_data.py --api-key`) |
 | `THINGSPEAK_WRITE_KEY` | not set | If set, each POST also forwards its newest reading to ThingSpeak |
 
-ThingSpeak field map: 1 PM1.0, 2 PM2.5, 3 PM10, 4 MQ-135, 7 latitude,
-8 longitude (5 and 6 are unused since the DHT22 was removed). Free channels accept one update every
+ThingSpeak field map: 4 MQ-135, 7 latitude, 8 longitude (1–3 were the
+removed PM values and 5–6 the removed DHT22; they are left empty so existing
+channels keep their layout). Free channels accept one update every
 15 s, so only the newest reading of each POST is forwarded. ThingSpeak errors
 are logged and never block the main database.
 
@@ -141,11 +138,12 @@ are logged and never block the main database.
 `GOOGLE_SHEET_ID` set, each reading becomes one row in the Sheet (header in
 row 1, same columns as the CSV export minus `id`):
 `device_id, timestamp_utc, received_utc, lat, lng, gps_fix, location_source,
-pm1_0_ugm3, pm2_5_ugm3, pm10_ugm3, mq135_ppm, mq135_warmed_up, sample_window, via`.
-Columns are matched by the header names, so extra note columns on the right
-are fine. A tab laid out differently (for example from an older version with
-temperature columns) is refused with a message: clear it or set
-`GOOGLE_SHEET_TAB` to a new tab name. Without `GOOGLE_SHEET_ID`, SQLite is used. The
+mq135_ppm, mq135_warmed_up, sample_window, via`.
+Columns are matched by the header names, for reading and for writing, so
+extra note columns are fine and a tab from an older version keeps working
+(its PM columns simply stay empty; you can delete them). A tab missing one of
+these columns is refused with a message: clear it or set `GOOGLE_SHEET_TAB`
+to a new tab name. Without `GOOGLE_SHEET_ID`, SQLite is used. The
 duplicate check and all filtering work the same in both. The Sheet is read at
 most once every 10 s per server instance to stay inside Google's quota of 60
 reads a minute. If the Google settings are wrong, the API answers `503` with

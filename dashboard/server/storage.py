@@ -24,11 +24,11 @@ from typing import Iterator, Optional
 
 COLUMNS = [
     "id", "device_id", "timestamp_utc", "received_utc", "lat", "lng", "gps_fix",
-    "location_source", "pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3", "mq135_ppm",
+    "location_source", "mq135_ppm",
     "mq135_warmed_up", "sample_window", "via",
 ]
 DATA_COLUMNS = COLUMNS[1:]  # everything a caller supplies; "id" is assigned by the store
-FLOAT_COLUMNS = {"lat", "lng", "pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3", "mq135_ppm"}
+FLOAT_COLUMNS = {"lat", "lng", "mq135_ppm"}
 INT_COLUMNS = {"gps_fix", "mq135_warmed_up", "sample_window"}
 # location_source: "gps" (the node's own fix), "laptop" (the browser that relayed
 # the reading over Bluetooth/USB filled in its own position) or "" (no position).
@@ -83,9 +83,6 @@ CREATE TABLE IF NOT EXISTS readings (
     lng             REAL,
     gps_fix         INTEGER NOT NULL,
     location_source TEXT,
-    pm1_0_ugm3      REAL,
-    pm2_5_ugm3      REAL,
-    pm10_ugm3       REAL,
     mq135_ppm       REAL,
     mq135_warmed_up INTEGER NOT NULL,
     sample_window   INTEGER NOT NULL,
@@ -282,8 +279,13 @@ class SheetsStore(Store):
     # -- writing ----------------------------------------------------------
 
     def _check_header(self) -> None:
-        """Write the header into an empty sheet; refuse a sheet laid out differently."""
-        if self._header[:len(DATA_COLUMNS)] == DATA_COLUMNS:
+        """Write the header into an empty sheet; refuse a sheet laid out differently.
+
+        Columns are matched by name, so a tab from an older layout (e.g. with the
+        PM columns that were removed) keeps working: new rows leave the unknown
+        columns blank. Every current column must be in the header.
+        """
+        if set(DATA_COLUMNS) <= set(self._header):
             return
         if self._data_rows == 0 and not any(self._header):
             self.ws.update([DATA_COLUMNS], "A1", value_input_option="RAW")
@@ -311,8 +313,9 @@ class SheetsStore(Store):
             if not new:
                 return 0
             self._check_header()
+            # In the header's own column order; columns we don't know stay blank.
             self.ws.append_rows(
-                [["" if r[c] is None else r[c] for c in DATA_COLUMNS] for r in new],
+                [["" if r.get(c) is None else r[c] for c in self._header] for r in new],
                 value_input_option="RAW", table_range="A1",
             )
             self._data_rows += len(new)

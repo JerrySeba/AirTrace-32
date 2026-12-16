@@ -9,8 +9,7 @@ SAMPLE = {
     "device_id": "ece_aqi_node_01",
     "timestamp_utc": "2026-12-12T07:15:00Z",
     "location": {"lat": 12.9177, "lng": 77.6238, "gps_fix": True},
-    "sensors": {"pm1_0_ugm3": 78, "pm2_5_ugm3": 115, "pm10_ugm3": 164,
-                "mq135_ppm": 412.5},
+    "sensors": {"mq135_ppm": 412.5},
     "status": {"mq135_warmed_up": True, "sample_window": 10},
 }
 
@@ -97,8 +96,6 @@ def test_heatmap_excludes_unlocated_and_null_values(client):
         reading(timestamp_utc="2026-12-12T07:17:00Z",
                 sensors={**SAMPLE["sensors"], "mq135_ppm": None}),
     ])
-    pm = client.get("/api/heatmap", params={"metric": "pm2_5"}).json()
-    assert pm["count"] == 2
     mq = client.get("/api/heatmap", params={"metric": "mq135"}).json()
     assert mq["points"] == [[12.9177, 77.6238, 412.5]]
     assert client.get("/api/heatmap", params={"metric": "nope"}).status_code == 422
@@ -127,7 +124,8 @@ def test_csv_export(client):
     assert "attachment" in res.headers["content-disposition"]
     rows = list(csv.DictReader(io.StringIO(res.text)))
     assert len(rows) == 1
-    assert rows[0]["pm2_5_ugm3"] == "115.0"
+    assert rows[0]["mq135_ppm"] == "412.5"
+    assert "pm2_5_ugm3" not in rows[0]
     assert rows[0]["lat"] == "12.9177"
 
 
@@ -150,8 +148,7 @@ def test_firmware_packet_without_fix_or_clock(client):
     """Exactly what the node prints/sends indoors before GPS and NTP."""
     pkt = {"device_id": "ece_aqi_node_01", "timestamp_utc": None,
            "location": {"lat": None, "lng": None, "gps_fix": False},
-           "sensors": {"pm1_0_ugm3": None, "pm2_5_ugm3": None, "pm10_ugm3": None,
-                       "mq135_ppm": None},
+           "sensors": {"mq135_ppm": None},
            "status": {"mq135_warmed_up": False, "sample_window": 10, "uptime_ms": 4000}}
     assert client.post("/api/readings", json=pkt).status_code == 201
     r = client.get("/api/readings").json()[0]
@@ -168,12 +165,21 @@ def test_bluetooth_relay_with_laptop_position(client):
     assert client.post("/api/readings", json=pkt).status_code == 201
     r = client.get("/api/readings").json()[0]
     assert r["via"] == "bluetooth" and r["location"]["source"] == "laptop"
-    assert client.get("/api/heatmap").json()["points"] == [[12.97, 77.59, 115.0]]
+    assert client.get("/api/heatmap").json()["points"] == [[12.97, 77.59, 412.5]]
     assert client.post("/api/readings", json=reading(via="pigeon")).status_code == 422
 
 
 def test_removed_metrics_rejected(client):
-    assert client.get("/api/heatmap", params={"metric": "temp"}).status_code == 422
+    for metric in ("temp", "pm2_5", "pm10", "pm1_0"):
+        assert client.get("/api/heatmap", params={"metric": metric}).status_code == 422
+
+
+def test_old_firmware_pm_keys_are_ignored(client):
+    """Packets from firmware that still sends PM keys are accepted; PM is dropped."""
+    old = reading(sensors={"pm1_0_ugm3": 78, "pm2_5_ugm3": 115, "pm10_ugm3": 164,
+                           "mq135_ppm": 412.5})
+    assert client.post("/api/readings", json=old).status_code == 201
+    assert client.get("/api/readings").json()[0]["sensors"] == {"mq135_ppm": 412.5}
 
 
 def test_sheets_layout_and_hand_edits(tmp_path, monkeypatch):
@@ -187,7 +193,7 @@ def test_sheets_layout_and_hand_edits(tmp_path, monkeypatch):
     c.post("/api/readings", json=SAMPLE)
     assert ws.values[0] == DATA_COLUMNS
     row = dict(zip(DATA_COLUMNS, ws.values[1]))
-    assert row["timestamp_utc"] == "2026-12-12T07:15:00Z" and row["pm2_5_ugm3"] == 115
+    assert row["timestamp_utc"] == "2026-12-12T07:15:00Z" and row["mq135_ppm"] == 412.5
     ws.values.append(["", "", "", "", ""])                # blank row someone typed into
     ws.values.append(list(ws.values[1]))                  # duplicate from a race
     app_module._store._cache = None
@@ -201,19 +207,51 @@ def test_sheets_layout_and_hand_edits(tmp_path, monkeypatch):
     assert ws.reads == before
 
 
-def test_sheets_reads_by_header_and_refuses_old_layout():
-    from server.storage import DATA_COLUMNS, SheetsStore, StorageSetupError
+def test_sheets_reads_and_writes_by_header_name():
+    from server.storage import DATA_COLUMNS, SheetsStore
     ws = FakeWorksheet()
-    # Columns in another order plus a note column: still read by name.
+    # Columns in another order plus a note column: read and written by name.
     header = list(reversed(DATA_COLUMNS)) + ["notes"]
     row = dict(device_id="n1", timestamp_utc="2026-12-12T07:15:00Z", received_utc="x",
-               lat=12.9, lng=77.6, gps_fix=1, location_source="gps", pm1_0_ugm3="",
-               pm2_5_ugm3=50, pm10_ugm3="", mq135_ppm="", mq135_warmed_up=1,
-               sample_window=10, via="wifi")
+               lat=12.9, lng=77.6, gps_fix=1, location_source="gps", mq135_ppm=420.0,
+               mq135_warmed_up=1, sample_window=10, via="wifi")
     ws.values = [header, [row[c] for c in reversed(DATA_COLUMNS)] + ["hello"]]
     store = SheetsStore(ws)
     got = store.rows()
-    assert len(got) == 1 and got[0]["pm2_5_ugm3"] == 50.0 and got[0]["lat"] == 12.9
+    assert len(got) == 1 and got[0]["mq135_ppm"] == 420.0 and got[0]["lat"] == 12.9
+    assert store.insert([{**row, "timestamp_utc": "2026-12-12T08:00:00Z"}]) == 1
+    written = dict(zip(header, ws.values[2]))
+    assert written["timestamp_utc"] == "2026-12-12T08:00:00Z" and written["notes"] == ""
+
+
+def test_sheets_tab_with_old_pm_columns_keeps_working():
+    """The live Sheet was created with PM columns; new rows leave them blank."""
+    from server.storage import SheetsStore
+    old_header = ["device_id", "timestamp_utc", "received_utc", "lat", "lng", "gps_fix",
+                  "location_source", "pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3", "mq135_ppm",
+                  "mq135_warmed_up", "sample_window", "via"]
+    ws = FakeWorksheet()
+    ws.values = [old_header, ["n1", "2026-12-12T07:15:00Z", "x", 12.9, 77.6, 1, "gps",
+                              "", "", "", 400.0, 1, 10, "bluetooth"]]
+    store = SheetsStore(ws)
+    assert store.rows()[0]["mq135_ppm"] == 400.0
+    new = dict(device_id="n1", timestamp_utc="2026-12-12T08:00:00Z", received_utc="y",
+               lat=12.91, lng=77.61, gps_fix=1, location_source="gps", mq135_ppm=430.0,
+               mq135_warmed_up=1, sample_window=10, via="bluetooth")
+    assert store.insert([new]) == 1
+    written = dict(zip(old_header, ws.values[2]))
+    assert written["mq135_ppm"] == 430.0 and written["pm2_5_ugm3"] == ""
+    assert written["via"] == "bluetooth"
+
+
+def test_sheets_refuses_tab_missing_columns():
+    from server.storage import SheetsStore, StorageSetupError
+    ws = FakeWorksheet()
+    ws.values = [["device_id", "timestamp_utc", "something_else"], ["n1", "2026-12-12T07:15:00Z", "z"]]
+    store = SheetsStore(ws)
+    row = dict(device_id="n1", timestamp_utc="2026-12-12T08:00:00Z", received_utc="y",
+               lat=None, lng=None, gps_fix=0, location_source=None, mq135_ppm=None,
+               mq135_warmed_up=0, sample_window=10, via="wifi")
     # Writing into a tab with a different layout is refused with a clear fix.
     with pytest.raises(StorageSetupError, match="GOOGLE_SHEET_TAB"):
         store.insert([{**row, "timestamp_utc": "2026-12-12T08:00:00Z"}])

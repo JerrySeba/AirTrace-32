@@ -38,22 +38,20 @@ class Site:
     name: str
     lat: float
     lng: float
-    pm25_base: float      # typical PM2.5 at the hotspot centre, µg/m³
-    pm10_ratio: float     # PM10 / PM2.5 (road dust pushes this up)
-    mq135_base: float     # MQ-135 CO2-equivalent ppm
+    mq135_base: float     # MQ-135 CO2-equivalent ppm at the hotspot centre
     traffic: float        # 0..1, how strongly rush hours matter
     radius_m: float = 700.0
     # walker state
     pos: tuple[float, float] = field(default=(0.0, 0.0))
     heading: int = 0      # 0=N, 1=E, 2=S, 3=W
-    pm25_smooth: float = 0.0
+    mq_smooth: float = 0.0
 
 
 SITES = [
-    Site("sim_silk_board", "Silk Board junction", 12.9177, 77.6238, 118, 1.55, 470, 1.0),
-    Site("sim_kr_puram", "KR Puram", 13.0068, 77.6953, 98, 1.60, 440, 0.9),
-    Site("sim_peenya", "Peenya industrial area", 13.0329, 77.5196, 132, 1.75, 610, 0.5),
-    Site("sim_whitefield", "Whitefield / Hoodi (reference)", 12.9698, 77.7500, 42, 1.45, 330, 0.3),
+    Site("sim_silk_board", "Silk Board junction", 12.9177, 77.6238, 470, 1.0),
+    Site("sim_kr_puram", "KR Puram", 13.0068, 77.6953, 440, 0.9),
+    Site("sim_peenya", "Peenya industrial area", 13.0329, 77.5196, 610, 0.5),
+    Site("sim_whitefield", "Whitefield / Hoodi (reference)", 12.9698, 77.7500, 330, 0.3),
 ]
 
 
@@ -91,17 +89,12 @@ def make_reading(s: Site, ts: datetime, rng: random.Random, warmed_up: bool) -> 
     dy, dx = s.pos
     # Pollution falls off away from the junction / industrial core.
     closeness = math.exp(-(dx * dx + dy * dy) / (2 * (0.55 * s.radius_m) ** 2))
-    target = s.pm25_base * rush_factor(ts, s.traffic) * (0.6 + 0.55 * closeness)
+    target = s.mq135_base * (0.75 + 0.35 * closeness) * rush_factor(ts, s.traffic * 0.6)
     if rng.random() < 0.03:  # passing bus / truck exhaust plume
-        target *= rng.uniform(1.4, 2.0)
-    # The node itself applies a 10-sample moving average, so smooth here too.
-    s.pm25_smooth = target if s.pm25_smooth == 0 else 0.7 * s.pm25_smooth + 0.3 * target
-    pm25 = max(3.0, s.pm25_smooth * rng.uniform(0.9, 1.1))
-    pm10 = pm25 * s.pm10_ratio * rng.uniform(0.92, 1.08)
-    pm1 = pm25 * rng.uniform(0.62, 0.72)
-
-    mq = s.mq135_base * (0.75 + 0.35 * closeness) * rush_factor(ts, s.traffic * 0.6)
-    mq *= rng.uniform(0.95, 1.05)
+        target *= rng.uniform(1.2, 1.5)
+    # The node itself averages 10 samples, so smooth here too.
+    s.mq_smooth = target if s.mq_smooth == 0 else 0.7 * s.mq_smooth + 0.3 * target
+    mq = s.mq_smooth * rng.uniform(0.95, 1.05)
 
     gps_fix = rng.random() > 0.02  # occasional fix loss under flyovers
     lat, lng = lat_lng(s, rng) if gps_fix else (None, None)
@@ -110,12 +103,7 @@ def make_reading(s: Site, ts: datetime, rng: random.Random, warmed_up: bool) -> 
         "timestamp_utc": ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "location": {"lat": round(lat, 6) if gps_fix else None,
                      "lng": round(lng, 6) if gps_fix else None, "gps_fix": gps_fix},
-        "sensors": {
-            "pm1_0_ugm3": round(pm1),
-            "pm2_5_ugm3": round(pm25),
-            "pm10_ugm3": round(pm10),
-            "mq135_ppm": round(mq, 1) if warmed_up else None,
-        },
+        "sensors": {"mq135_ppm": round(mq, 1) if warmed_up else None},
         "status": {"mq135_warmed_up": warmed_up, "sample_window": 10},
     }
 
@@ -127,7 +115,7 @@ def init_sites(rng: random.Random, names: str = "all") -> list[Site]:
     for s in sites:
         s.pos = (rng.uniform(-200, 200), rng.uniform(-200, 200))
         s.heading = rng.randrange(4)
-        s.pm25_smooth = 0.0
+        s.mq_smooth = 0.0
     return sites
 
 
@@ -195,7 +183,7 @@ def main() -> int:
                     step_walker(s, rng, args.interval)
                     payload.append(make_reading(s, ts, rng, warmed_up=warmed))
                 post(args.url, payload, args.api_key)
-                print(" | ".join(f"{r['device_id']}: PM2.5 {r['sensors']['pm2_5_ugm3']}" for r in payload))
+                print(" | ".join(f"{r['device_id']}: MQ-135 {r['sensors']['mq135_ppm']}" for r in payload))
                 time.sleep(args.interval)
     except urllib.error.HTTPError as e:
         print(f"Server rejected data: HTTP {e.code} {e.read().decode(errors='replace')}", file=sys.stderr)

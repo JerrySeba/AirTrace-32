@@ -45,12 +45,9 @@ THINGSPEAK_WRITE_KEY = os.environ.get("THINGSPEAK_WRITE_KEY") or None
 THINGSPEAK_URL = "https://api.thingspeak.com/update"
 
 METRICS = {
-    "pm1_0": "pm1_0_ugm3",
-    "pm2_5": "pm2_5_ugm3",
-    "pm10": "pm10_ugm3",
     "mq135": "mq135_ppm",
 }
-MetricName = Literal["pm1_0", "pm2_5", "pm10", "mq135"]
+MetricName = Literal["mq135"]
 
 CSV_COLUMNS = COLUMNS
 
@@ -70,9 +67,7 @@ class Location(BaseModel):
 
 
 class Sensors(BaseModel):
-    pm1_0_ugm3: Optional[float] = Field(default=None, ge=0, le=2000)
-    pm2_5_ugm3: Optional[float] = Field(default=None, ge=0, le=2000)
-    pm10_ugm3: Optional[float] = Field(default=None, ge=0, le=2000)
+    # Packets from older firmware may still carry pm*_ugm3 keys; they are ignored.
     mq135_ppm: Optional[float] = Field(default=None, ge=0, le=10000)
 
 
@@ -139,8 +134,7 @@ def insert_readings(readings: list[Reading]) -> int:
             "received_utc": now,
             "lat": loc.lat if located else None, "lng": loc.lng if located else None,
             "gps_fix": int(loc.gps_fix), "location_source": source,
-            "pm1_0_ugm3": r.sensors.pm1_0_ugm3, "pm2_5_ugm3": r.sensors.pm2_5_ugm3,
-            "pm10_ugm3": r.sensors.pm10_ugm3, "mq135_ppm": r.sensors.mq135_ppm,
+            "mq135_ppm": r.sensors.mq135_ppm,
             "mq135_warmed_up": int(r.status.mq135_warmed_up),
             "sample_window": r.status.sample_window,
             "via": r.via,
@@ -157,7 +151,7 @@ def row_to_payload(row: dict) -> dict:
         "received_utc": row["received_utc"],
         "location": {"lat": row["lat"], "lng": row["lng"], "gps_fix": bool(row["gps_fix"]),
                      "source": row.get("location_source")},
-        "sensors": {k: row[k] for k in ("pm1_0_ugm3", "pm2_5_ugm3", "pm10_ugm3", "mq135_ppm")},
+        "sensors": {"mq135_ppm": row["mq135_ppm"]},
         "status": {
             "mq135_warmed_up": bool(row["mq135_warmed_up"]),
             "sample_window": row["sample_window"],
@@ -171,7 +165,8 @@ def row_to_payload(row: dict) -> dict:
 # --------------------------------------------------------------------------
 
 def forward_to_thingspeak(readings: list[Reading]) -> None:
-    """Field map: 1 PM1.0, 2 PM2.5, 3 PM10, 4 MQ-135, 7 lat, 8 lng (5 and 6 unused).
+    """Field map: 4 MQ-135, 7 lat, 8 lng (1-3 were PM, kept free so existing
+    channels keep their layout; 5 and 6 unused).
 
     ThingSpeak free accounts accept one update every 15 s per channel, so only
     the newest reading in a batch is sent.
@@ -186,7 +181,6 @@ def forward_to_thingspeak(readings: list[Reading]) -> None:
     fields = {
         "api_key": THINGSPEAK_WRITE_KEY,
         "created_at": iso(r.timestamp_utc) if r.timestamp_utc else None,
-        "field1": s.pm1_0_ugm3, "field2": s.pm2_5_ugm3, "field3": s.pm10_ugm3,
         "field4": s.mq135_ppm, "field7": r.location.lat, "field8": r.location.lng,
     }
     data = urllib.parse.urlencode({k: v for k, v in fields.items() if v is not None}).encode()
@@ -247,7 +241,7 @@ def list_readings(
 
 @app.get("/api/heatmap")
 def heatmap(
-    metric: MetricName = "pm2_5",
+    metric: MetricName = "mq135",
     device_id: Optional[str] = None,
     since: Optional[datetime] = None,
     until: Optional[datetime] = None,

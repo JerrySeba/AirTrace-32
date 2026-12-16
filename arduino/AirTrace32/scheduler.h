@@ -1,5 +1,5 @@
-// Cooperative millis()-based scheduler: no delay(), so the PMS5003 and NEO-6M
-// UARTs can be drained on every loop() pass.
+// Cooperative millis()-based scheduler: no delay(), so the NEO-6M GPS UART
+// can be drained on every loop() pass.
 //
 // The caller passes the current time in, which keeps this testable on the host
 // and makes it correct across the 49-day millis() wrap (unsigned subtraction).
